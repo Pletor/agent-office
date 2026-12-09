@@ -14,6 +14,7 @@ const time = (at: number) => new Date(at).toLocaleString([], { day: 'numeric', m
 /** The section a mark is in (server/machine-history.ts sectionOf). */
 export const sectionOf = (m: Pick<MachineMark, 'kind'>): MarkSection => (m.kind === 'workers' ? 'cpu' : m.kind === 'doctor' ? 'office' : m.kind);
 
+const idOf = (m: MachineMark) => `${m.at}|${m.n}`;
 const weight = (m: MachineMark, p: NonNullable<MachineMark['procs']>[number]) =>
   m.kind === 'mem' ? fmtBytes(p.mem) : m.kind === 'disk' ? (p.io !== undefined ? fmtRate(p.io) : '') : m.kind === 'gpu' ? (p.gpu !== undefined ? `${p.gpu}% GPU` : '') : `${Math.round(p.cpu)}%`;
 
@@ -28,7 +29,8 @@ export class MarksList {
   private marks: MachineMark[] = [];
   private total = 0;
   private loading = false;
-  private chosen?: number;
+  /** The chosen pin, by idOf: pin numbers start again at 1 when the office does. */
+  private chosen?: string;
   private drawn = '';
   private newest = new Map<MarkSection, number>();
   private frame = 0;
@@ -90,7 +92,7 @@ export class MarksList {
       this.rows.replaceChildren(...this.marks.slice(from, to).map((m) => this.row(m)));
     }
     if (!this.marks.length) this.detail.replaceChildren(h('p.machine-note', {}, `No ${NAME[this.section]} pins yet.`));
-    else if (this.chosen === undefined) this.choose(this.marks[0].n);
+    else if (this.chosen === undefined) this.choose(idOf(this.marks[0]));
     if (to >= this.marks.length - 20 && this.marks.length < this.total) void this.load(false);
   }
 
@@ -98,15 +100,15 @@ export class MarksList {
     const top = m.procs?.[0];
     return h(
       'li.machine-list__row',
-      { class: `machine-mark--${m.kind}${m.n === this.chosen ? ' machine-list__row--chosen' : ''}`, style: `height:${ROW_H}px`, onclick: () => this.choose(m.n) },
+      { class: `machine-mark--${m.kind}${idOf(m) === this.chosen ? ' machine-list__row--chosen' : ''}`, style: `height:${ROW_H}px`, onclick: () => this.choose(idOf(m)) },
       h('div.machine-list__line', {}, h('span.machine-mark__pin', {}, String(m.n)), h('b', {}, m.label), h('span.machine-mark__kind', {}, time(m.at))),
       h('div.machine-list__sub', {}, m.advice ?? (top ? `${weight(m, top)} ${storyLine(top)}` : m.procs ? 'Couldn’t see what was running.' : 'Looking up what was running…')),
     );
   }
 
-  private choose(n: number) {
-    this.chosen = n;
-    const m = this.marks.find((x) => x.n === n);
+  private choose(id: string) {
+    this.chosen = id;
+    const m = this.marks.find((x) => idOf(x) === id);
     this.drawn = '';
     if (m)
       this.detail.replaceChildren(

@@ -15,7 +15,7 @@ export const NVIDIA_ARGS = ['--query-gpu=index,name,utilization.gpu,utilization.
 /**
  * The Windows sampler. Memory, disks, network and video memory every 5 s; the GPU engines (hundreds of
  * instances) every 10 s, sent only where busy, as time busy since the last reading; the processes
- * (with their parent and start, for the doctor) every 15 s. Raw classes answer in tens of ms where the
+ * (with their parent and start, for the doctor) every 30 s. Raw classes answer in tens of ms where the
  * formatted ones make WMI wait a quarter second each.
  */
 export function winSamplerScript(officePid: number): string {
@@ -55,7 +55,7 @@ while ($true) {
     }
     $o += '"gpm":[' + ((q Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory 'Name,LocalUsage' | ? { $_.LocalUsage -gt 0 } | % { "[$(str $_.Name),$($_.LocalUsage)]" }) -join ',') + ']'
   }
-  if ($i % 3 -eq 0) {
+  if ($i % 6 -eq 0) {
     $ps = @(q Win32_PerfRawData_PerfProc_Process 'Name,IDProcess,CreatingProcessID,PercentProcessorTime,ElapsedTime,WorkingSetPrivate,IODataBytesPersec' | ? { $_.IDProcess -gt 0 })
     $o += '"procs":[' + (($ps | % { "[$($_.IDProcess),$(n $_.CreatingProcessID),$(str $_.Name),$(n $_.PercentProcessorTime),$(n $_.ElapsedTime),$(n $_.WorkingSetPrivate),$(n $_.IODataBytesPersec)]" }) -join ',') + ']'
     # The command lines of the busiest few (CPU since the last look, and memory): the office reads the kind of work from them and never sends them on.
