@@ -1,55 +1,33 @@
 import './ui.css';
-import type { MachineMark } from '../../../shared/protocol';
-import { fmtBytes, fmtGb, markLine } from '../../../shared/machine';
 import type { Net } from '../../net';
 import { store } from '../../state';
 import { h, openModal } from '../../ui/dom';
+import { Infographic } from './diagram';
 import { doctor } from './doctor';
-import { hardware } from './hw';
+import { MarksList } from './marks-list';
 
-const KIND = { cpu: 'CPU', mem: 'Memory', workers: 'Workers', doctor: 'Doctor' } as const;
-
-/** The machine monitor's window: what the machine is, the doctor, the hardware now, and every pin with the five busiest programs then. */
+/**
+ * The machine monitor's window, three quarters of the screen: the hardware as tiles at the top (each
+ * opens its details), the doctor, and every pin by section. Each part is drawn again only when what
+ * it shows has changed, so an open window costs the CPU next to nothing.
+ */
 export function openMachine(net: Net) {
-  const body = h('div.body.machine-body');
+  const tiles = new Infographic();
+  const doc = h('section.machine-doctor');
+  const list = new MarksList();
+  const body = h('div.body.machine-body', {}, tiles.el, h('h3', {}, '🩺 Doctor'), doc, h('h3', {}, 'What happened'), list.el);
   const el = h('div.modal.machine', { role: 'dialog', 'aria-label': 'This machine' }, h('header', {}, h('h2', {}, '🖥️ This machine')), body);
 
-  const row = (k: string, v: string) => h('tr', {}, h('th', {}, k), h('td', {}, v));
-  const mark = (m: MachineMark) =>
-    h(
-      'li.machine-mark',
-      { class: `machine-mark--${m.kind}` },
-      h('div.machine-mark__head', {}, h('span.machine-mark__pin', {}, String(m.n)), h('b', {}, markLine({ ...m, procs: [] })), h('span.machine-mark__kind', {}, KIND[m.kind])),
-      m.procs
-        ? m.procs.length
-          ? h('ol.machine-mark__procs', {}, ...m.procs.map((p) => h('li', {}, h('span', {}, p.name), h('span', {}, `${Math.round(p.cpu)}% CPU`), h('span', {}, fmtBytes(p.mem)))))
-          : h('p.machine-note', {}, 'Couldn’t see what was running.')
-        : h('p.machine-note', {}, 'Looking up what was running…'),
-    );
-
+  let doctorKey = '';
   const render = () => {
     const s = store.machine;
-    const spec = s.spec;
-    const marks = [...(s.marks ?? [])].reverse();
-    body.replaceChildren(
-      spec
-        ? h(
-            'table.machine-spec',
-            {},
-            row('Processor', `${spec.cpu} · ${spec.threads} threads`),
-            row('Memory', fmtGb(spec.mem)),
-            row('System', spec.os),
-            ...(spec.gpus ?? []).map((g) => row('Graphics', g.mem ? `${g.name} · ${fmtGb(g.mem)}` : g.name)),
-            ...(spec.disks ?? []).map((d) => row(`Disk ${d.id}`, `${fmtGb(d.free)} free of ${fmtGb(d.size)}`)),
-          )
-        : h('p.machine-note', {}, 'Reading what the machine is…'),
-      h('h3', {}, '🩺 Doctor'),
-      ...doctor(s.doctor, () => net.send({ t: 'machine.doctor' })),
-      h('h3', {}, 'Hardware now'),
-      ...hardware(s),
-      h('h3', {}, 'What happened'),
-      marks.length ? h('ul.machine-marks', {}, ...marks.map(mark)) : h('p.machine-note', {}, 'Nothing yet: a pin goes up when the CPU or memory gets busier, or workers come and go.'),
-    );
+    tiles.update(s);
+    const key = JSON.stringify(s.doctor ?? null);
+    if (key !== doctorKey) {
+      doctorKey = key;
+      doc.replaceChildren(...doctor(s.doctor, () => net.send({ t: 'machine.doctor' })));
+    }
+    list.update(s.marks ?? []);
   };
 
   const off = store.on('machine', render);

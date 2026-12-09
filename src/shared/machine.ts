@@ -1,6 +1,6 @@
 // What the office's machine says (see MachineState), for the hire dialogs, the queue and the monitor on the wall.
 
-import type { MachineMark, MachineState } from './protocol.js';
+import type { MachineMark, MachineState, ProcStoryProc } from './protocol.js';
 
 /** The office has as many workers as it takes. */
 export function officeFull(s: MachineState): boolean {
@@ -66,4 +66,23 @@ export function doctorLine(s: MachineState): { text: string; color: string } | u
   if (!n) return { text: '🩺 All well', color: '#06d6a0' };
   const critical = d.findings.some((f) => f.severity === 'critical');
   return { text: `🩺 ${n} problem${n === 1 ? '' : 's'}`, color: critical ? '#ef476f' : '#ffd166' };
+}
+
+/** How long, short: "40 s", "12 min", "3 h". */
+export const agoText = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : ms < 2 * 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 3_600_000)} h`);
+
+/** One process's story in a line: "node (pid 123) · npm test · Ann's worker on agent-office, task "Fix login" · under bash ← node · 12 min · peak 100%". */
+export function storyLine(p: ProcStoryProc): string {
+  // Without a pid (not Windows) nothing is known of where it came from.
+  const where = p.office ? (p.office.worker ? `${p.office.worker}${p.office.floor ? ` on ${p.office.floor}` : ''}${p.office.task ? `, task "${p.office.task}"` : ''}` : 'the office itself') : p.pid !== undefined ? 'not the office’s' : undefined;
+  return [
+    `${p.name}${p.pid !== undefined ? ` (pid ${p.pid}${p.count && p.count > 1 ? `, ${p.count} processes` : ''})` : ''}`,
+    p.work,
+    where,
+    p.chain?.length ? `under ${p.chain.join(' ← ')}` : undefined,
+    p.age !== undefined ? `running ${agoText(p.age)}` : undefined,
+    p.peak !== undefined ? `peak ${p.peak}% of a core` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

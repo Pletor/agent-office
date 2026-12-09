@@ -63,12 +63,12 @@ export class MachineTexture {
     const gpu = s.gpus?.[0];
     // Two panels, or three with a GPU: the same 30 px gaps either way.
     const w = gpu ? 270 : 415;
-    const cpuMarks = marks.filter((m) => m.kind !== 'mem');
+    const cpuMarks = marks.filter((m) => m.kind === 'cpu' || m.kind === 'workers' || m.kind === 'doctor');
     this.panel(s.history.map((h) => h[0]), s, 30, w, 'CPU', s.cpu, s.cores ? `${s.cores} thread${s.cores === 1 ? '' : 's'}` : '', cpuMarks);
     this.panel(s.history.map((h) => h[1]), s, 60 + w, w, 'Memory', memPct, s.memTotal ? `${fmtGb(s.memUsed)} of ${fmtGb(s.memTotal)}` : '', marks.filter((m) => m.kind === 'mem'));
     if (gpu) {
       const vram = gpu.memTotal ? `VRAM ${(gpu.memUsed / 2 ** 30).toFixed(1)}/${Math.round(gpu.memTotal / 2 ** 30)} GB` : `${fmtGb(gpu.memUsed)} in use`;
-      this.panel((s.gpuHistory ?? []).map((h) => h[0]), s, 90 + 2 * w, w, 'GPU', gpu.util, vram, [], (s.gpuHistory ?? []).map((h) => h[1]));
+      this.panel((s.gpuHistory ?? []).map((h) => h[0]), s, 90 + 2 * w, w, 'GPU', gpu.util, vram, marks.filter((m) => m.kind === 'gpu'), (s.gpuHistory ?? []).map((h) => h[1]));
     }
     // The disk, the network and paging on one line, and what the doctor says at its end.
     g.textAlign = 'left';

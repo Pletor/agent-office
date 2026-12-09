@@ -12,7 +12,7 @@ export function doctor(d: DoctorState | undefined, ask: () => void): HTMLElement
     h(
       'div.machine-doctor__bar',
       {},
-      h('span.machine-note', {}, `${d.auto ? 'Stops the office’s own runaway and orphaned processes by itself' : 'Doesn’t stop anything by itself (AGENT_OFFICE_DOCTOR=off)'}. ${d.task ? `Its task: ${d.task}.` : d.escalate ? 'A worker looks at what lasts.' : 'Doesn’t queue workers (AGENT_OFFICE_DOCTOR_ESCALATE=off).'}`),
+      h('span.machine-note', {}, `${d.auto ? 'Turns the office’s own busy processes down, and stops its runaways and orphans, by itself' : 'Doesn’t stop anything by itself (AGENT_OFFICE_DOCTOR=off)'}. ${d.task ? `Its task: ${d.task}.` : d.escalate ? 'A worker looks at what lasts.' : 'Doesn’t queue workers (AGENT_OFFICE_DOCTOR_ESCALATE=off).'}`),
       button,
     ),
     d.findings.length
