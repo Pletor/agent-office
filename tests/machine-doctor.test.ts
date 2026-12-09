@@ -247,9 +247,9 @@ test('on Windows: lowers and stops a real process only while its pid still has t
     assert.deepEqual(await actVerified([{ ...row, created: created - 3600e7 }, { ...row, name: 'chrome' }], 'stop'), ['mismatch', 'mismatch']);
     assert.deepEqual(await actVerified([row], 'lower'), ['done']);
     assert.equal(execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${c.pid}).PriorityClass`]).toString().trim(), 'BelowNormal');
+    const exited = new Promise((r) => c.once('exit', r));
     assert.deepEqual(await actVerified([row], 'stop'), ['done']);
-    await new Promise((r) => setTimeout(r, 500));
-    assert.equal(c.exitCode !== null || c.signalCode !== null, true);
+    await Promise.race([exited, new Promise((_, no) => setTimeout(() => no(new Error('still running 10 s after it was stopped')), 10_000))]);
   } finally {
     c.kill();
   }
