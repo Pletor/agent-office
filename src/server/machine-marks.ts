@@ -96,10 +96,12 @@ export class MachineMarks {
     if (this.marks.some((k) => !k.procs)) this.lookUp();
   }
 
-  /** A pin for something the doctor did, on reading `seq`, with what was running then. */
-  note(seq: number, label: string, advice?: string) {
-    this.marks = [...this.marks, { n: ++this.n, seq, at: this.now(), kind: 'doctor' as const, label, ...(advice ? { advice } : {}) }].slice(-MOST);
-    this.lookUp();
+  /** A pin for something the doctor did, on reading `seq`: with the processes it acted on, or else what was running then. */
+  note(seq: number, label: string, advice?: string, procs?: MachineProc[]) {
+    const m: MachineMark = { n: ++this.n, seq, at: this.now(), kind: 'doctor', label, ...(advice ? { advice } : {}), ...(procs?.length ? { procs } : {}) };
+    this.marks = [...this.marks, m].slice(-MOST);
+    if (m.procs) this.opts.done?.(m);
+    else this.lookUp();
   }
 
   private lookUp() {

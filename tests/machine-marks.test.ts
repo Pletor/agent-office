@@ -147,3 +147,13 @@ test('a GPU or disk swing pins nothing; a rise past a level does', () => {
   marks.sample(4, 10, 10, 0, { gpu: 95, disk: 5 });
   assert.deepEqual(marks.marks.map((m) => [m.kind, m.label]), [['gpu', 'GPU 95%']]);
 });
+
+test('a doctor pin with the process it acted on keeps that one and is kept at once; without, it gets what was running', async () => {
+  const kept: string[] = [];
+  const marks = new MachineMarks({ probe: async () => [{ name: 'chrome', cpu: 20, mem: 1 }], changed: () => {}, window: 60, done: (m) => kept.push(`${m.label}: ${m.procs?.[0].name}`) });
+  marks.note(1, '🩺 stopped node', 'give it a timeout', [{ name: 'node', pid: 7, cpu: 6, mem: 1 }]);
+  assert.deepEqual(kept, ['🩺 stopped node: node']);
+  marks.note(2, '🩺 lowered x');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(kept, ['🩺 stopped node: node', '🩺 lowered x: chrome']);
+});

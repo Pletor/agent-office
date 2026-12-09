@@ -41,7 +41,7 @@ export interface DoctorDeps {
   openTask(): string | undefined;
   toast(text: string, level: 'info' | 'warn' | 'error'): void;
   /** A pin on the monitor, with what to change. */
-  pin(label: string, advice?: string): void;
+  pin(label: string, advice?: string, procs?: MachineProc[]): void;
   changed(): void;
   /** A worker's name, floor and task, for where a process comes from. */
   worker?(id: string): { worker?: string; floor?: string; task?: string } | undefined;
@@ -190,7 +190,7 @@ export class Doctor {
     const first = this.stories.get(procKey(done[0]));
     const text = `Lowered ${done.map((r) => `${r.name} (pid ${r.pid})`).join(', ')} to Below normal priority: ${why}${first ? ` · ${storyLine(first)}` : ''}`;
     this.log('lowered', text);
-    this.deps.pin(`🩺 lowered ${done[0].name}${done.length > 1 ? ` +${done.length - 1}` : ''}`, first?.advice);
+    this.deps.pin(`🩺 lowered ${done[0].name}${done.length > 1 ? ` +${done.length - 1}` : ''}`, first?.advice, done.flatMap((r) => this.stories.get(procKey(r)) ?? []));
     this.deps.toast(`🩺 ${text}`, 'info');
   }
 
@@ -236,7 +236,7 @@ export class Doctor {
         const story = this.stories.get(procKey(v.row));
         const text = `Stopped ${v.row.name} (pid ${v.row.pid}, ${fmtBytes(v.row.mem)})${more}: it ${why}${story ? ` · ${storyLine(story)}` : ''}`;
         this.log('stopped', text);
-        this.deps.pin(`🩺 stopped ${v.row.name}`, story?.advice);
+        this.deps.pin(`🩺 stopped ${v.row.name}`, story?.advice, story ? [story] : undefined);
         this.deps.toast(`🩺 ${text}`, 'warn');
       } else if (said.some((s) => s === 'failed')) {
         this.log('failed', `Couldn’t stop ${v.row.name} (pid ${v.row.pid}): it ${why}`);

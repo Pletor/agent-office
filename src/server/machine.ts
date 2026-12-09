@@ -148,8 +148,8 @@ export class Machine implements Capacity {
   }
 
   /** A pin on the monitor for something the doctor did. */
-  pin(label: string, advice?: string) {
-    this.marks.note(this.seq, label, advice);
+  pin(label: string, advice?: string, procs?: MachineProc[]) {
+    this.marks.note(this.seq, label, advice, procs);
     this.emit();
   }
 

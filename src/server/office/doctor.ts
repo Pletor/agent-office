@@ -45,7 +45,7 @@ export function officeDoctor(ctx: Ctx): Doctor {
     // The services scan comes after the doctor is made: read it when asked.
     ports: () => new Map((ctx.services?.list() ?? []).map((s) => [s.pid, s.port])),
     toast: (text, level) => ctx.toastAll(text, level),
-    pin: (label, advice) => ctx.machine.pin(label, advice),
+    pin: (label, advice, procs) => ctx.machine.pin(label, advice, procs),
     changed: () => ctx.machine.changed(),
   });
 }
