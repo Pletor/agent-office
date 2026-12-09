@@ -7,12 +7,12 @@ const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digi
 /** The doctor: what's wrong and what to do, what it did, and a button to hand the machine to a worker. */
 export function doctor(d: DoctorState | undefined, ask: () => void): HTMLElement[] {
   if (!d) return [h('p.machine-note', {}, 'The doctor starts once the office is open…')];
-  const button = h('button.btn.machine-doctor__ask', { type: 'button', onclick: ask, ...(d.escalate && !d.task ? {} : { disabled: true }) }, '🩺 Ask the doctor');
+  const button = h('button.btn.machine-doctor__ask', { type: 'button', onclick: ask, ...(d.task ? { disabled: true } : {}) }, '🩺 Ask the doctor');
   return [
     h(
       'div.machine-doctor__bar',
       {},
-      h('span.machine-note', {}, `${d.auto ? 'Turns the office’s own busy processes down, and stops its runaways and orphans, by itself' : 'Doesn’t stop anything by itself (AGENT_OFFICE_DOCTOR=off)'}. ${d.task ? `Its task: ${d.task}.` : d.escalate ? 'A worker looks at what lasts.' : 'Doesn’t queue workers (AGENT_OFFICE_DOCTOR_ESCALATE=off).'}`),
+      h('span.machine-note', {}, `${d.auto ? 'Turns the office’s own busy processes down, and stops its runaways and orphans, by itself' : 'Doesn’t stop anything by itself (AGENT_OFFICE_DOCTOR=off)'}. ${d.task ? `Its task: ${d.task}.` : d.escalate ? 'A worker looks at what lasts.' : 'A worker looks only when you ask.'}`),
       button,
     ),
     d.findings.length

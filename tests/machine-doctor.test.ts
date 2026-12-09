@@ -187,8 +187,19 @@ test('doctor: with auto-actions off it only says so', async () => {
   assert.match(d.state().findings[0].advice, /AGENT_OFFICE_DOCTOR/);
 });
 
-test('doctor: a problem that lasts 5 min goes to a worker once, not again within 30 min; not while memory is full', () => {
+test('doctor: by default a lasting problem queues no worker by itself', () => {
   const { d, log, at, machine } = harness();
+  for (let t = 0; t <= 40 * 60_000; t += 5_000) {
+    at(t);
+    d.sample(base(t, { cpu: 97, procs: [{ name: 'chrome', cpu: 80, mem: GB }] }), () => machine());
+  }
+  assert.equal(log.queued.length, 0);
+  assert.equal(d.state().escalate, false);
+});
+
+test('doctor (ESCALATE=on): a problem that lasts 5 min goes to a worker once, not again within 30 min; not while memory is full', () => {
+  const on = { AGENT_OFFICE_DOCTOR_ESCALATE: 'on' };
+  const { d, log, at, machine } = harness({}, on);
   const hot = (t: number, cpu = 97) => {
     at(t);
     d.sample(base(t, { cpu, procs: [{ name: 'chrome', cpu: 80, mem: GB }] }), () => machine());
@@ -211,7 +222,7 @@ test('doctor: a problem that lasts 5 min goes to a worker once, not again within
   for (let t = 20 * 60_000; t <= 36 * 60_000; t += 5_000) hot(t);
   assert.equal(log.queued.length, 2);
 
-  const full = harness();
+  const full = harness({}, on);
   for (let t = 0; t <= 6 * 60_000; t += 5_000) {
     full.at(t);
     full.d.sample(base(t, { mem: 95 }), () => full.machine(95));
@@ -230,9 +241,6 @@ test('doctor: "Ask the doctor" queues with the asker’s account, or says why no
   assert.match(d.ask('Ann', 'acc1', machine())!, /already on the queue/);
   log.open = undefined;
   assert.match(d.ask('Ann', 'acc1', machine(96))!, /memory is too full/);
-  const off = harness({}, { AGENT_OFFICE_DOCTOR_ESCALATE: 'off' });
-  assert.match(off.d.ask('Ann', 'acc1', off.machine())!, /ESCALATE=off/);
-  assert.equal(off.log.queued.length, 0);
   assert.equal(d.state().task, undefined);
   assert.equal(DOCTOR_BY, '🩺 Machine doctor');
 });
