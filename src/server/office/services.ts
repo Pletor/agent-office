@@ -11,6 +11,7 @@ import { Ledger } from '../usage.js';
 import { PlanLimitsReader } from '../limits.js';
 import { Webhook } from '../webhook.js';
 import { Machine } from '../machine.js';
+import { officeDoctor } from './doctor.js';
 import type { Floor } from '../floor.js';
 import { Sky } from '../sky.js';
 import { Themes } from '../theme.js';
@@ -135,6 +136,8 @@ export function createServices(ctx: Ctx): BuildingServices {
 /** What's made once the floors are open: the SSH team, the tailnet, workers' web servers, pictures and upgrades. */
 export function createLateServices(ctx: Ctx): LateServices {
   const { cfg, clients, floors } = ctx;
+  // The machine doctor hands work to a floor's queue, so it starts once the floors are open.
+  ctx.machine.doctor = officeDoctor(ctx);
   const team = new Team(cfg.publicHost, cfg.port, cfg.tailnet);
   const tailnet = new Tailnet(cfg.tailnet);
 

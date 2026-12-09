@@ -16,3 +16,12 @@
 .machine-mark__procs { margin: 6px 0 0; padding-left: 36px; font-size: 13px; }
 .machine-mark__procs li { display: grid; grid-template-columns: 1fr 90px 90px; gap: 8px; }
 .machine-mark__procs li span + span { text-align: right; color: var(--muted); font-weight: 700; }
+/* The doctor (doctor.ts): what it does by itself and its button, each problem with what to do, and what it did */
+.machine-doctor__bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.machine-doctor__bar .machine-note { flex: 1; margin: 0; }
+.machine-doctor__finding--warn { border-color: #ffd166; }
+.machine-doctor__finding--critical { border-color: #ef476f; }
+.machine-doctor__advice { margin: 4px 0 0; font-size: 13px; }
+.machine-doctor__log { margin: 8px 0 0; padding-left: 18px; font-size: 13px; font-weight: 700; }
+.machine-doctor__log--stopped { color: #118ab2; }
+.machine-doctor__log--failed { color: #ef476f; }

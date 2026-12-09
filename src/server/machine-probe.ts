@@ -24,7 +24,7 @@ function rows(v: unknown): Record<string, unknown>[] {
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
 
 /** Adds up the programs that run as several processes (chrome, Code, node) under one name. */
-function grouped(procs: MachineProc[]): MachineProc[] {
+export function grouped(procs: MachineProc[]): MachineProc[] {
   const by = new Map<string, MachineProc>();
   for (const p of procs) {
     const had = by.get(p.name);

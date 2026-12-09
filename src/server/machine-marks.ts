@@ -78,6 +78,12 @@ export class MachineMarks {
     if (this.marks.some((k) => !k.procs)) this.lookUp();
   }
 
+  /** A pin for something the doctor did, on reading `seq`, with what was running then. */
+  note(seq: number, label: string) {
+    this.marks = [...this.marks, { n: ++this.n, seq, at: this.now(), kind: 'doctor' as const, label }].slice(-MOST);
+    this.lookUp();
+  }
+
   private lookUp() {
     if (this.probed && this.now() - this.probed.at < this.gap) return this.fill(this.probed.procs);
     if (this.probing) return;

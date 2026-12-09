@@ -1,10 +1,14 @@
 import { execFile } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statfs, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { MachineProc, MachineSpec, MachineState } from '../shared/protocol.js';
+import type { MachineGpu, MachineProc, MachineSpec, MachineState } from '../shared/protocol.js';
+import type { Doctor } from './machine-doctor.js';
+import type { DoctorSample } from './machine-doctor-rules.js';
 import { MachineMarks } from './machine-marks.js';
-import { probeProcs, probeSpec } from './machine-probe.js';
+import { grouped, probeProcs, probeSpec } from './machine-probe.js';
+import { Samplers } from './machine-samplers.js';
+import { cookLinux, cookProcs, cookWinBase, engineUse, gpuProcs, mergeGpus, type Hardware, type LinuxRead, type ProcRow, type WinFrame } from './machine-telemetry.js';
 
 /** How often the CPU and memory are read. */
 const SAMPLE_MS = 5_000;
@@ -84,6 +88,19 @@ export class Machine implements Capacity {
   private seq = 0;
   private marks: MachineMarks;
   private spec?: MachineSpec;
+  /** The doctor, once the floors it hands work to are open (see office/doctor.ts). */
+  doctor?: Doctor;
+  private samplers = new Samplers({ nvidia: (g) => (this.nvidia = g), win: (f) => this.onWin(f), linux: (r) => this.onLinux(r) });
+  private nvidia: MachineGpu[] = [];
+  private hw: Hardware = {};
+  private gpuHistory: [number, number][] = [];
+  /** The last Windows readings: any (for disks, network, memory), with engines, with processes. */
+  private win?: WinFrame;
+  private winEng?: WinFrame;
+  private winProcs?: WinFrame;
+  private linux?: LinuxRead;
+  private procs?: { at: number; rows: ProcRow[] };
+  private space?: DoctorSample['space'];
 
   constructor(
     dataDir: string,
@@ -92,9 +109,10 @@ export class Machine implements Capacity {
     /** How many workers the office has now, on every floor. */
     private count: () => number,
     private onState: (state: MachineState) => void,
-    /** What's running on the machine, for the monitor's pins. */
-    probe: () => Promise<MachineProc[]> = probeProcs,
+    /** What's running on the machine, for the monitor's pins; by default the Windows sampler's last look, or a look of its own. */
+    probe?: () => Promise<MachineProc[]>,
   ) {
+    probe ??= () => Promise.resolve(this.procsNow() ?? probeProcs());
     this.marks = new MachineMarks({ probe, changed: () => this.emit(), window: HISTORY });
     this.path = path.join(dataDir, 'machine.json');
     this.restore();
@@ -107,6 +125,7 @@ export class Machine implements Capacity {
     void this.sample(false);
     this.timer = setInterval(() => void this.sample(), SAMPLE_MS);
     this.timer.unref();
+    this.samplers.start();
     void probeSpec().then((spec) => {
       this.spec = spec;
       this.emit();
@@ -115,6 +134,64 @@ export class Machine implements Capacity {
 
   stop() {
     clearInterval(this.timer);
+    this.samplers.stop();
+  }
+
+  /** A pin on the monitor for something the doctor did. */
+  pin(label: string) {
+    this.marks.note(this.seq, label);
+    this.emit();
+  }
+
+  /** Everyone hears the state again (the doctor's changed). */
+  changed() {
+    this.emit();
+  }
+
+  /** The samplers' processes, which the doctor never stops. */
+  samplerPids(): number[] {
+    return this.samplers.pids();
+  }
+
+  /** Every program by name from the Windows sampler's last look at the processes, while it's recent. */
+  private procsNow(): MachineProc[] | undefined {
+    if (!this.procs || Date.now() - this.procs.at > 60_000) return undefined;
+    const cores = Math.max(1, os.cpus().length);
+    return grouped(this.procs.rows.filter((r) => r.name !== 'Idle' && r.name !== '_Total').map((r) => ({ name: r.name, cpu: r.core / cores, mem: r.mem })));
+  }
+
+  private onWin(f: WinFrame) {
+    Object.assign(this.hw, cookWinBase(this.win, f));
+    this.win = f;
+    if (f.eng) this.winEng = f;
+    if (f.procs) {
+      const rows = cookProcs(this.winProcs, f);
+      this.winProcs = f;
+      this.procs = { at: Date.now(), rows };
+      this.doctor?.procs(rows);
+    }
+    if (f.eng || f.gpm) {
+      const names = new Map((this.procs?.rows ?? []).map((r) => [r.pid, r.name]));
+      this.hw.gpuProcs = gpuProcs(engineUse(this.winEng?.eng).byPid, f.gpm ?? this.winEng?.gpm, names);
+    }
+  }
+
+  private onLinux(r: LinuxRead) {
+    Object.assign(this.hw, cookLinux(this.linux, r));
+    this.linux = r;
+  }
+
+  /** Free space on each fixed drive (statfs, no program started), for the doctor. */
+  private readSpace() {
+    const ids = process.platform === 'win32' ? (this.spec?.disks ?? []).map((d) => d.id) : ['/'];
+    const out: NonNullable<DoctorSample['space']> = [];
+    let left = ids.length;
+    for (const id of ids) {
+      statfs(process.platform === 'win32' ? `${id}/` : id, (err, st) => {
+        if (!err) out.push({ id, size: st.blocks * st.bsize, free: st.bavail * st.bsize });
+        if (--left === 0) this.space = out.sort((a, b) => a.id.localeCompare(b.id));
+      });
+    }
   }
 
   /** The most workers the office takes, or undefined for no limit. */
@@ -151,6 +228,12 @@ export class Machine implements Capacity {
       seq: this.seq,
       marks: this.marks.marks.map((m) => ({ ...m })),
       spec: this.spec,
+      ...(this.hw.gpus?.length ? { gpus: this.hw.gpus, gpuHistory: this.gpuHistory.slice() } : {}),
+      ...(this.hw.gpuProcs ? { gpuProcs: this.hw.gpuProcs } : {}),
+      ...(this.hw.disk ? { disk: this.hw.disk } : {}),
+      ...(this.hw.net ? { net: this.hw.net } : {}),
+      ...(this.hw.memory ? { memory: this.hw.memory } : {}),
+      ...(this.doctor ? { doctor: this.doctor.state() } : {}),
     };
   }
 
@@ -197,6 +280,14 @@ export class Machine implements Capacity {
       this.history.push([this.cpu, mem]);
       if (this.history.length > HISTORY) this.history.shift();
       this.marks.sample(++this.seq, this.cpu, mem, this.count());
+      this.hw.gpus = mergeGpus(this.nvidia, this.win?.vram, engineUse(this.winEng?.eng).byLuid, (this.spec?.gpus ?? []).map((g) => g.name));
+      const g = this.hw.gpus[0];
+      if (g) {
+        this.gpuHistory.push([g.util, g.memTotal ? Math.round((g.memUsed / g.memTotal) * 100) : 0]);
+        if (this.gpuHistory.length > HISTORY) this.gpuHistory.shift();
+      }
+      if (this.seq % 12 === 1) this.readSpace();
+      this.doctor?.sample({ at: Date.now(), cpu: this.cpu, mem, commitPct: this.hw.memory?.commitPct, pagesPerSec: this.hw.memory?.pagesPerSec, gpus: this.hw.gpus, disk: this.hw.disk, space: this.space, procs: this.procsNow() }, () => this.state());
     }
     this.emit();
   }

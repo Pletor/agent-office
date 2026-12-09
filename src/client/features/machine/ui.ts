@@ -1,13 +1,16 @@
 import './ui.css';
 import type { MachineMark } from '../../../shared/protocol';
 import { fmtBytes, fmtGb, markLine } from '../../../shared/machine';
+import type { Net } from '../../net';
 import { store } from '../../state';
 import { h, openModal } from '../../ui/dom';
+import { doctor } from './doctor';
+import { hardware } from './hw';
 
-const KIND = { cpu: 'CPU', mem: 'Memory', workers: 'Workers' } as const;
+const KIND = { cpu: 'CPU', mem: 'Memory', workers: 'Workers', doctor: 'Doctor' } as const;
 
-/** The machine monitor's window: what the machine is, and every pin with the five busiest programs then. */
-export function openMachine() {
+/** The machine monitor's window: what the machine is, the doctor, the hardware now, and every pin with the five busiest programs then. */
+export function openMachine(net: Net) {
   const body = h('div.body.machine-body');
   const el = h('div.modal.machine', { role: 'dialog', 'aria-label': 'This machine' }, h('header', {}, h('h2', {}, '🖥️ This machine')), body);
 
@@ -40,6 +43,10 @@ export function openMachine() {
             ...(spec.disks ?? []).map((d) => row(`Disk ${d.id}`, `${fmtGb(d.free)} free of ${fmtGb(d.size)}`)),
           )
         : h('p.machine-note', {}, 'Reading what the machine is…'),
+      h('h3', {}, '🩺 Doctor'),
+      ...doctor(s.doctor, () => net.send({ t: 'machine.doctor' })),
+      h('h3', {}, 'Hardware now'),
+      ...hardware(s),
       h('h3', {}, 'What happened'),
       marks.length ? h('ul.machine-marks', {}, ...marks.map(mark)) : h('p.machine-note', {}, 'Nothing yet: a pin goes up when the CPU or memory gets busier, or workers come and go.'),
     );

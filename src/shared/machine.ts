@@ -40,3 +40,30 @@ export function markLine(m: MachineMark, n = 5): string {
   const procs = m.procs ? m.procs.slice(0, n).map((p) => `${p.name} ${m.kind === 'mem' ? fmtBytes(p.mem) : `${Math.round(p.cpu)}%`}`) : ['…'];
   return [`${time} ${m.label}`, ...procs].join(' · ');
 }
+
+/** Bytes a second, short: "820 kB/s", "12 MB/s". */
+export function fmtRate(bps: number): string {
+  if (bps < 1e3) return `${Math.round(bps)} B/s`;
+  if (bps < 1e6) return `${Math.round(bps / 1e3)} kB/s`;
+  return `${(bps / 1e6).toFixed(bps < 1e7 ? 1 : 0)} MB/s`;
+}
+
+/** The busiest disk, the network and paging on one line for the wall: "💽 1 C: 45% · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12/s". */
+export function hwLine(s: MachineState): string {
+  const parts: string[] = [];
+  const disk = [...(s.disk ?? [])].sort((a, b) => b.busy - a.busy)[0];
+  if (disk) parts.push(`💽 ${disk.name.replace(/^\d+\s+/, '')} ${disk.busy}%${disk.queue >= 2 ? ` (${disk.queue} waiting)` : ''}`);
+  if (s.net) parts.push(`🌐 ↓ ${fmtRate(s.net.rxBps)} ↑ ${fmtRate(s.net.txBps)}`);
+  if (s.memory) parts.push(`📄 ${s.memory.pagesPerSec} faults/s · commit ${s.memory.commitPct}%`);
+  return parts.join(' · ');
+}
+
+/** What the doctor says on the wall: how many problems, or that all's well. */
+export function doctorLine(s: MachineState): { text: string; color: string } | undefined {
+  const d = s.doctor;
+  if (!d) return undefined;
+  const n = d.findings.length;
+  if (!n) return { text: '🩺 All well', color: '#06d6a0' };
+  const critical = d.findings.some((f) => f.severity === 'critical');
+  return { text: `🩺 ${n} problem${n === 1 ? '' : 's'}`, color: critical ? '#ef476f' : '#ffd166' };
+}

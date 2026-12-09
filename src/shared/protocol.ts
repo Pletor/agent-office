@@ -41,6 +41,7 @@ export * from './protocol/rea.js';
 export * from './protocol/status.js';
 export * from './protocol/rooftop.js';
 export * from './protocol/settings.js';
+export * from './protocol/machine.js';
 export * from './protocol/toys.js';
 export * from './protocol/usage.js';
 export * from './protocol/workers.js';
