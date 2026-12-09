@@ -112,3 +112,33 @@ export interface DoctorState {
   /** The doctor's task on the queue while there is one: its status, and why it waits if it does. */
   task?: string;
 }
+
+/** What the machine draws from the wall and what it costs (server/machine-power.ts): sent only while the CPU or a card is measured. */
+export interface MachinePower {
+  /** The CPU package, W, measured (RAPL on Windows); missing where it can't be read. */
+  cpu?: number;
+  /** The cards nvidia-smi gives power for, W measured, with their power limit. */
+  gpus: { name: string; power: number; limit?: number }[];
+  /** The rest of the machine, W: an estimate (AGENT_OFFICE_POWER_REST_W). */
+  rest: number;
+  /** The power supply's efficiency, 0-1 (AGENT_OFFICE_POWER_PSU_EFF). */
+  eff: number;
+  /** From the wall now, W: (measured + rest) / eff. */
+  wall: number;
+  /** The tile's top, W: the CPU's peak, the cards' limits and the rest, from the wall. */
+  max: number;
+  /** The last few minutes of `wall`, oldest first. */
+  history: number[];
+  /** Per kWh (AGENT_OFFICE_POWER_PRICE, AGENT_OFFICE_POWER_CURRENCY). */
+  price: number;
+  currency: string;
+  /** Since `since` (local midnight, or when the office started if later), counted in memory. */
+  todayKwh: number;
+  todayCost: number;
+  since: number;
+  /** The average wall W since `avgSince` (the last hour at most), and what a day and 30 days cost at it. */
+  avgW: number;
+  avgSince: number;
+  perDay: number;
+  perMonth: number;
+}

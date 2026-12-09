@@ -29,6 +29,8 @@ $cpu = @{}
 function q($c, $p) { Get-CimInstance -CimSession $s -ClassName $c -Property ($p -split ',') }
 function n($v) { if ($null -eq $v) { 0 } else { $v } }
 function str($v) { '"' + ("$v" -replace '[\\\\"]', '') + '"' }
+# The CPU package's energy meter (RAPL), where Windows has one: looked for once, so a machine without it sends nothing.
+$rapl = [bool](q Win32_PerfRawData_PowerMeterCounter_EnergyMeter 'Name')
 while ($true) {
   if (-not (Get-Process -Id ${officePid})) { exit }
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -36,6 +38,10 @@ while ($true) {
   $o = @("""t"":$(n $m.Timestamp_Sys100NS)", """mem"":[$(n $m.CommittedBytes),$(n $m.CommitLimit),$(n $m.AvailableBytes),$(n $m.PagesPersec)]")
   $o += '"disk":[' + ((q Win32_PerfRawData_PerfDisk_PhysicalDisk 'Name,PercentIdleTime,CurrentDiskQueueLength,DiskReadBytesPersec,DiskWriteBytesPersec' | ? { $_.Name -ne '_Total' } | % { "[$(str $_.Name),$(n $_.PercentIdleTime),$(n $_.CurrentDiskQueueLength),$(n $_.DiskReadBytesPersec),$(n $_.DiskWriteBytesPersec)]" }) -join ',') + ']'
   $o += '"net":[' + ((q Win32_PerfRawData_Tcpip_NetworkInterface 'BytesReceivedPersec,BytesSentPersec,CurrentBandwidth' | % { "[$(n $_.BytesReceivedPersec),$(n $_.BytesSentPersec),$(n $_.CurrentBandwidth)]" }) -join ',') + ']'
+  if ($rapl) {
+    $e = q Win32_PerfRawData_PowerMeterCounter_EnergyMeter 'Name,Energy,Timestamp_Sys100NS' | ? { $_.Name -eq 'RAPL_Package0_PKG' }
+    if ($e) { $o += """rapl"":[$($e.Energy),$($e.Timestamp_Sys100NS)]" }
+  }
   $o += '"vram":[' + ((q Win32_PerfRawData_GPUPerformanceCounters_GPUAdapterMemory 'Name,DedicatedUsage,SharedUsage' | % { "[$(str $_.Name),$(n $_.DedicatedUsage),$(n $_.SharedUsage)]" }) -join ',') + ']'
   if ($i % 2 -eq 0) {
     $rows = @(q Win32_PerfRawData_GPUPerformanceCounters_GPUEngine 'Name,UtilizationPercentage,Timestamp_Sys100NS')

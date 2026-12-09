@@ -3,8 +3,8 @@ import { h } from '../../ui/dom';
 import { details } from './details';
 import { tilesOf, type Tile, type TileId } from './tiles';
 
-// The infographic at the top of the machine window: a tile for the CPU, each GPU, RAM, the disks and
-// the network, each with its number and a sparkline of the last few minutes. A tile opens its details
+// The infographic at the top of the machine window: a tile for the CPU, each GPU, RAM, the disks, the
+// network and the power drawn, each with its number and a sparkline of the last few minutes. A tile opens its details
 // under the row (one at a time). Only a tile whose numbers changed is drawn again.
 
 const COLOR = { ok: '#06d6a0', busy: '#ffd166', full: '#ef476f' } as const;
@@ -99,7 +99,7 @@ export class Infographic {
       this.more.hidden = true;
       return;
     }
-    const key = JSON.stringify([this.open, s.gpus, s.disk, s.net, s.memory, s.cpu, s.memUsed, s.gpuProcs, s.spec?.disks]);
+    const key = JSON.stringify([this.open, s.gpus, s.disk, s.net, s.memory, s.cpu, s.memUsed, s.gpuProcs, s.spec?.disks, s.power]);
     if (key === this.detailsKey) return;
     this.detailsKey = key;
     this.more.hidden = false;

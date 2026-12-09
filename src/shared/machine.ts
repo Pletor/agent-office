@@ -86,3 +86,9 @@ export function storyLine(p: ProcStoryProc): string {
     .filter(Boolean)
     .join(' · ');
 }
+
+/** Money, short: "0.42 Kč", "12.5 Kč", "380 Kč". */
+export const fmtCost = (n: number, currency: string) => `${n.toFixed(n < 1 ? 2 : n < 100 ? 1 : 0)} ${currency}`;
+
+/** A time of day, "07:05". */
+export const clockText = (ms: number) => new Date(ms).toTimeString().slice(0, 5);

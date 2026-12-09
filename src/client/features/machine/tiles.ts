@@ -1,11 +1,11 @@
 import type { MachineState } from '../../../shared/protocol';
-import { fmtGb, fmtRate } from '../../../shared/machine';
+import { fmtCost, fmtGb, fmtRate } from '../../../shared/machine';
 
 // The infographic's tiles (diagram.ts), worked out without the DOM: what each says, and the line
 // its sparkline draws. A tile's `key` changes only when what it shows does, so the window redraws
 // only the tiles that changed.
 
-export type TileId = 'cpu' | `gpu${number}` | 'ram' | 'disk' | 'net';
+export type TileId = 'cpu' | `gpu${number}` | 'ram' | 'disk' | 'net' | 'power';
 
 export interface Tile {
   id: TileId;
@@ -68,6 +68,8 @@ export function tilesOf(s: MachineState): Tile[] {
     const series = io.map((h) => h[1] + h[2]);
     out.push(tile({ id: 'net', name: 'Network', big: fmtRate(s.net.rxBps + s.net.txBps), sub: `↓ ${fmtRate(s.net.rxBps)} ↑ ${fmtRate(s.net.txBps)}`, series, max: Math.max(1, ...series), level: 'ok' }));
   }
+  const p = s.power;
+  if (p) out.push(tile({ id: 'power', name: '⚡ Power', big: `${p.wall} W`, sub: `≈ ${fmtCost(p.perDay, p.currency)}/day`, series: p.history, max: Math.max(1, p.max), level: level((p.wall / Math.max(1, p.max)) * 100) }));
   return out;
 }
 

@@ -7,6 +7,7 @@ import type { Doctor } from './machine-doctor.js';
 import type { DoctorSample } from './machine-doctor-rules.js';
 import { MarkHistory } from './machine-history.js';
 import { MachineMarks } from './machine-marks.js';
+import { PowerMeter, raplWatts } from './machine-power.js';
 import { grouped, probeProcs, probeSpec } from './machine-probe.js';
 import { Samplers } from './machine-samplers.js';
 import { tell } from './machine-story.js';
@@ -110,6 +111,10 @@ export class Machine implements Capacity {
   /** Every section's marks, up to 1000 each, kept across restarts. */
   readonly marksLog: MarkHistory;
   private space?: DoctorSample['space'];
+  /** The CPU package's last energy reading, and its watts since the one before. */
+  private rapl?: [number, number];
+  private cpuWatts?: number;
+  private power = new PowerMeter();
 
   constructor(
     dataDir: string,
@@ -172,6 +177,10 @@ export class Machine implements Capacity {
   private onWin(f: WinFrame) {
     Object.assign(this.hw, cookWinBase(this.win, f));
     this.win = f;
+    if (f.rapl) {
+      this.cpuWatts = raplWatts(this.rapl, f.rapl) ?? this.cpuWatts;
+      this.rapl = f.rapl;
+    }
     if (f.eng) this.winEng = f;
     if (f.eng) this.gpuByPid = engineUse(f.eng).byPid;
     if (f.procs) {
@@ -227,6 +236,7 @@ export class Machine implements Capacity {
 
   state(): MachineState {
     const memTotal = os.totalmem();
+    const power = this.power.state();
     return {
       cpu: this.cpu,
       cores: os.cpus().length,
@@ -248,6 +258,7 @@ export class Machine implements Capacity {
       ...(this.hw.memory ? { memory: this.hw.memory } : {}),
       ...(this.ioHistory.length ? { ioHistory: this.ioHistory.slice() } : {}),
       ...(this.doctor ? { doctor: this.doctor.state() } : {}),
+      ...(power ? { power } : {}),
     };
   }
 
@@ -294,6 +305,7 @@ export class Machine implements Capacity {
       this.history.push([this.cpu, mem]);
       if (this.history.length > HISTORY) this.history.shift();
       this.hw.gpus = mergeGpus(this.nvidia, this.win?.vram, engineUse(this.winEng?.eng).byLuid, (this.spec?.gpus ?? []).map((g) => g.name));
+      this.power.sample(Date.now(), this.cpuWatts, this.hw.gpus);
       const g = this.hw.gpus[0];
       const vram = g?.memTotal ? Math.round((g.memUsed / g.memTotal) * 100) : undefined;
       if (g) {
