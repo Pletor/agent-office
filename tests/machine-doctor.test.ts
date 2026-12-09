@@ -235,3 +235,22 @@ test('doctor: "Ask the doctor" queues with the asker’s account, or says why no
   assert.equal(d.state().task, undefined);
   assert.equal(DOCTOR_BY, '🩺 Machine doctor');
 });
+
+test('on Windows: lowers and stops a real process only while its pid still has that name and start', { skip: process.platform !== 'win32' }, async () => {
+  const { spawn, execFileSync } = await import('node:child_process');
+  const { actVerified } = await import('../src/server/machine-doctor-act.js');
+  const c = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' });
+  try {
+    await new Promise((r) => setTimeout(r, 1500));
+    const created = Number(execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=${c.pid}").ElapsedTime`]).toString().trim());
+    const row = { pid: c.pid!, ppid: 0, name: 'node', created, core: 0, mem: 0 };
+    assert.deepEqual(await actVerified([{ ...row, created: created - 3600e7 }, { ...row, name: 'chrome' }], 'stop'), ['mismatch', 'mismatch']);
+    assert.deepEqual(await actVerified([row], 'lower'), ['done']);
+    assert.equal(execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${c.pid}).PriorityClass`]).toString().trim(), 'BelowNormal');
+    assert.deepEqual(await actVerified([row], 'stop'), ['done']);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(c.exitCode !== null || c.signalCode !== null, true);
+  } finally {
+    c.kill();
+  }
+});

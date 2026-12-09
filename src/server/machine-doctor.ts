@@ -184,6 +184,8 @@ export class Doctor {
     for (const r of todo) this.lowered.add(procKey(r));
     const said = await (this.deps.act ?? actVerified)(todo, 'lower');
     const done = todo.filter((_, i) => said[i] === 'done');
+    const failed = todo.filter((_, i) => said[i] === 'failed');
+    if (failed.length) this.log('failed', `Couldn’t lower ${failed.map((r) => `${r.name} (pid ${r.pid})`).join(', ')}: ${why}`);
     if (!done.length) return;
     const first = this.stories.get(procKey(done[0]));
     const text = `Lowered ${done.map((r) => `${r.name} (pid ${r.pid})`).join(', ')} to Below normal priority: ${why}${first ? ` · ${storyLine(first)}` : ''}`;

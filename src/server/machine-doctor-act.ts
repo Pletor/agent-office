@@ -11,14 +11,16 @@ export type ActResult = 'done' | 'gone' | 'mismatch' | 'failed';
 /** `stop` ends the process; `lower` sets its priority to Below normal. Resolves to what became of each, in order. */
 export function actVerified(rows: ProcRow[], action: 'stop' | 'lower'): Promise<ActResult[]> {
   if (process.platform !== 'win32' || !rows.length) return Promise.resolve(rows.map(() => 'failed' as const));
-  const list = rows.map((r) => `@(${r.pid},${r.created},'${r.name.replace(/[^\w.\- ]/g, '')}')`).join(',');
-  const act = action === 'stop' ? 'Stop-Process -Id $t[0] -Force -ErrorAction Stop' : "(Get-Process -Id $t[0] -ErrorAction Stop).PriorityClass = 'BelowNormal'";
-  const script = `foreach ($t in @(${list})) {
-  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($t[0])"
-  if (-not $p) { 'gone'; continue }
-  if ([Math]::Abs($p.CreationDate.ToFileTimeUtc() - $t[1]) -gt 10000000 -or -not ([IO.Path]::GetFileNameWithoutExtension($p.Name) -like "$($t[2])*")) { 'mismatch'; continue }
+  const act = action === 'stop' ? 'Stop-Process -Id $id -Force -ErrorAction Stop' : "(Get-Process -Id $id -ErrorAction Stop).PriorityClass = 'BelowNormal'";
+  // One call per process: an array of arrays with a single row would flatten in PowerShell.
+  const calls = rows.map((r) => `Act ${r.pid} ${r.created} '${r.name.replace(/[^\w.\- ]/g, '')}'`).join('\n');
+  const script = `function Act($id, $created, $name) {
+  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
+  if (-not $p) { return 'gone' }
+  if ([Math]::Abs($p.CreationDate.ToFileTimeUtc() - $created) -gt 10000000 -or -not ([IO.Path]::GetFileNameWithoutExtension($p.Name) -like "$name*")) { return 'mismatch' }
   try { ${act}; 'done' } catch { 'failed' }
-}`;
+}
+${calls}`;
   return new Promise((resolve) => {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20_000 }, (_err, out) => {
       const said = String(out ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
