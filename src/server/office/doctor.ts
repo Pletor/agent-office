@@ -39,7 +39,7 @@ export function officeDoctor(ctx: Ctx): Doctor {
       const floor = ctx.workerFloor(id);
       const w = floor?.workers.get(id);
       if (!floor || !w) return undefined;
-      const task = floor.queue.state().tasks.find((t) => t.workerId === id)?.title ?? w.task?.name ?? w.title;
+      const task = floor.queue.state().tasks.find((t) => t.workerId === id)?.title ?? w.task?.name;
       return { worker: w.name, floor: floor.def.name, ...(task ? { task: task.slice(0, 80) } : {}) };
     },
     // The services scan comes after the doctor is made: read it when asked.
