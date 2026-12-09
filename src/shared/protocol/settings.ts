@@ -3,7 +3,7 @@
 import type { CustomMap } from '../maps/index.js';
 import type { PromptId } from '../prompts.js';
 import type { AgentChoice } from './agents.js';
-import type { DoctorState, MachineDisk, MachineGpu, MachineGpuProc, ProcStory } from './machine.js';
+import type { DoctorState, MachineDisk, MachineGpu, MachineGpuProc, MachinePower, ProcStory } from './machine.js';
 
 /**
  * The prompts the office writes for workers by itself (shared/prompts.ts) and the worker everyone
@@ -74,6 +74,8 @@ export interface MachineState {
   ioHistory?: [number, number, number][];
   /** The machine doctor: what's wrong and what it did about it. */
   doctor?: DoctorState;
+  /** Electricity: watts from the wall and what they cost, while the CPU or a card is measured. */
+  power?: MachinePower;
 }
 
 /**

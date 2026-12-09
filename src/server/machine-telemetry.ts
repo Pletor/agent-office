@@ -41,6 +41,8 @@ export interface WinFrame {
   procs?: [number, number, string, number, number, number, number?][];
   /** The busiest processes' command lines, [pid, command line]: for the kind of work, never sent on. */
   cmd?: [number, string][];
+  /** The CPU package's energy (cumulative picowatt-hours, RAPL) and its own time in 100 ns; missing where Windows has no energy meter. */
+  rapl?: [number, number];
   /** How long the reading took, ms. */
   ms?: number;
 }
