@@ -37,7 +37,7 @@ export function markIndex(s: MachineState, seq: number): number {
 export function markLine(m: MachineMark, n = 5): string {
   const d = new Date(m.at);
   const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const procs = m.procs ? m.procs.slice(0, n).map((p) => `${p.name} ${m.kind === 'mem' ? fmtBytes(p.mem) : `${Math.round(p.cpu)}%`}`) : ['…'];
+  const procs = m.procs ? m.procs.slice(0, n).map((p) => `${p.name} ${m.kind === 'mem' ? fmtBytes(p.mem) : m.kind === 'gpu' && p.gpu !== undefined ? `${p.gpu}% GPU` : m.kind === 'disk' && p.io !== undefined ? fmtRate(p.io) : `${Math.round(p.cpu)}%`}`) : ['…'];
   return [`${time} ${m.label}`, ...procs].join(' · ');
 }
 

@@ -137,3 +137,13 @@ test('a pin lands on its reading in the graph, and its log line names the busies
   assert.equal(markLine({ n: 3, seq: 9, at, kind: 'mem', label: 'Memory 91%', procs: [{ name: 'Code', cpu: 0, mem: 1.5 * 2 ** 30 }] }), '14:02 Memory 91% · Code 1.5 GB');
   assert.equal(markLine({ n: 3, seq: 9, at, kind: 'mem', label: 'Memory 91%' }), '14:02 Memory 91% · …');
 });
+
+test('a GPU or disk swing pins nothing; a rise past a level does', () => {
+  const marks = new MachineMarks({ probe: async () => [], changed: () => {}, window: 60 });
+  marks.sample(1, 10, 10, 0, { gpu: 5, disk: 5 });
+  marks.sample(2, 10, 10, 0, { gpu: 60, disk: 50 });
+  marks.sample(3, 10, 10, 0, { gpu: 5, disk: 5 });
+  assert.deepEqual(marks.marks.map((m) => m.label), []);
+  marks.sample(4, 10, 10, 0, { gpu: 95, disk: 5 });
+  assert.deepEqual(marks.marks.map((m) => [m.kind, m.label]), [['gpu', 'GPU 95%']]);
+});

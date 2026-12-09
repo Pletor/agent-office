@@ -24,7 +24,7 @@ export interface Gauge {
 const levelOf = (v: number) => LEVELS.filter((t) => v >= t).length;
 
 /** A new reading on a gauge: where it's at now, and what's worth a pin (rising a level, or a jump), if anything. */
-export function step(prev: Gauge | undefined, v: number, name: string): { gauge: Gauge; label?: string } {
+export function step(prev: Gauge | undefined, v: number, name: string, jumps = true): { gauge: Gauge; label?: string } {
   if (!prev) return { gauge: { level: levelOf(v), last: v } };
   let level = prev.level;
   while (level > 0 && v < LEVELS[level - 1] - SETTLE) level--;
@@ -32,7 +32,7 @@ export function step(prev: Gauge | undefined, v: number, name: string): { gauge:
   if (rose) level = levelOf(v);
   const gauge = { level, last: v };
   if (rose) return { gauge, label: `${name} ${v}%` };
-  if (Math.abs(v - prev.last) >= JUMP) return { gauge, label: `${name} ${prev.last}% → ${v}%` };
+  if (jumps && Math.abs(v - prev.last) >= JUMP) return { gauge, label: `${name} ${prev.last}% → ${v}%` };
   return { gauge };
 }
 
@@ -85,7 +85,8 @@ export class MachineMarks {
     for (const [key, name, kind] of [['gpu', 'GPU', 'gpu'], ['vram', 'VRAM', 'gpu'], ['disk', 'Disk', 'disk']] as const) {
       const v = more[key];
       if (v === undefined) continue;
-      const r = step(this.more[key], v, name);
+      // A GPU and a disk swing by a lot from one reading to the next: only a rise past a level pins them.
+      const r = step(this.more[key], v, name, false);
       this.more[key] = r.gauge;
       if (r.label) pin(kind, r.label);
     }
