@@ -1,0 +1,18 @@
+/* The machine monitor's window (ui.ts): what the machine is, then every pin with what was running then */
+.modal.machine { width: min(720px, 100%); max-height: calc(100vh - 32px); }
+.modal.machine .body { overflow: auto; }
+.modal.machine h3 { margin: 18px 0 8px; }
+.machine-spec { border-collapse: collapse; width: 100%; font-size: 14px; }
+.machine-spec th { text-align: left; color: var(--muted); font-weight: 800; padding: 3px 16px 3px 0; white-space: nowrap; width: 1%; }
+.machine-spec td { font-weight: 700; padding: 3px 0; }
+.machine-note { color: var(--muted); font-weight: 700; font-size: 13px; margin: 6px 0; }
+.machine-marks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.machine-mark { border: 2px solid rgba(43, 45, 66, .15); border-radius: 12px; padding: 8px 12px; }
+.machine-mark__head { display: flex; align-items: center; gap: 10px; }
+.machine-mark__head b { flex: 1; }
+.machine-mark__pin { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; font-weight: 900; font-size: 13px; }
+.machine-mark--workers .machine-mark__pin { background: #7c5cff; }
+.machine-mark__kind { color: var(--muted); font-weight: 800; font-size: 12px; }
+.machine-mark__procs { margin: 6px 0 0; padding-left: 36px; font-size: 13px; }
+.machine-mark__procs li { display: grid; grid-template-columns: 1fr 90px 90px; gap: 8px; }
+.machine-mark__procs li span + span { text-align: right; color: var(--muted); font-weight: 700; }

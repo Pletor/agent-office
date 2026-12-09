@@ -78,6 +78,7 @@ import { installLens } from './features/lens';
 import { installOporaPlan } from './features/opora-plan';
 import { installOrchestrator } from './features/orchestrator';
 import { installSessions } from './features/sessions';
+import { installMachine } from './features/machine';
 import { installWorkerActions } from './features/workers/actions';
 import { installWorkerViews } from './features/workers/views';
 
@@ -191,6 +192,7 @@ parts.cards = installCarrying(ctx, {
 parts.seating = installSeating(ctx, { shares: () => parts.talk.currentShares(), watchShare: () => parts.talk.watchShare(), arcade: parts.arcade, opora: { connected: () => store.opora.connected, openFull: opora.openFull }, showBar: parts.bar.showBar, usable: () => parts.pointer.usable() });
 installGong(ctx, { burstOver: parts.views.burstOver, workerViews: parts.views.workerViews, court: () => parts.worlds.court(), idleAgents: () => parts.worlds.idleAgents() });
 installStatusWall(ctx);
+installMachine(ctx);
 installBossAttention(ctx, { answerWorker: parts.waiting.answerWorker });
 installCleanLine(ctx);
 installOutputs(ctx);
