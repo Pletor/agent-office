@@ -59,7 +59,7 @@ export class MachineTexture {
 
     const memPct = s.memTotal ? Math.round((s.memUsed / s.memTotal) * 100) : 0;
     const marks = s.marks ?? [];
-    this.panel(s, 30, 'CPU', s.cpu, s.cores ? `${s.cores} core${s.cores === 1 ? '' : 's'}` : '', 0, marks.filter((m) => m.kind !== 'mem'));
+    this.panel(s, 30, 'CPU', s.cpu, s.cores ? `${s.cores} thread${s.cores === 1 ? '' : 's'}` : '', 0, marks.filter((m) => m.kind !== 'mem'));
     this.panel(s, 475, 'Memory', memPct, s.memTotal ? `${fmtGb(s.memUsed)} of ${fmtGb(s.memTotal)}` : '', 1, marks.filter((m) => m.kind === 'mem'));
     drawLog(g, marks, 30, 318, W - 60, 122);
 
