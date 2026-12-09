@@ -45,6 +45,15 @@ export interface MarksOpts {
   window: number;
   gap?: number;
   now?: () => number;
+  /** A pin has what was running then: it's ready to keep (MarkHistory). */
+  done?: (mark: MachineMark) => void;
+}
+
+/** What else a reading has: the first GPU's load and video memory, and the busiest disk, percents. */
+export interface MoreGauges {
+  gpu?: number;
+  vram?: number;
+  disk?: number;
 }
 
 export class MachineMarks {
@@ -52,6 +61,7 @@ export class MachineMarks {
   private n = 0;
   private cpu?: Gauge;
   private mem?: Gauge;
+  private more: Record<keyof MoreGauges, Gauge | undefined> = { gpu: undefined, vram: undefined, disk: undefined };
   private workers?: number;
   private probing = false;
   private probed?: { at: number; procs: MachineProc[] };
@@ -64,7 +74,7 @@ export class MachineMarks {
   }
 
   /** Reading `seq`: pins what's happened since the last one, and looks up what's running for any pin without it. Never waits. */
-  sample(seq: number, cpu: number, mem: number, workers: number) {
+  sample(seq: number, cpu: number, mem: number, workers: number, more: MoreGauges = {}) {
     const pin = (kind: MachineMark['kind'], label: string) => this.marks.push({ n: ++this.n, seq, at: this.now(), kind, label });
     const c = step(this.cpu, cpu, 'CPU');
     this.cpu = c.gauge;
@@ -72,6 +82,13 @@ export class MachineMarks {
     const m = step(this.mem, mem, 'Memory');
     this.mem = m.gauge;
     if (m.label) pin('mem', m.label);
+    for (const [key, name, kind] of [['gpu', 'GPU', 'gpu'], ['vram', 'VRAM', 'gpu'], ['disk', 'Disk', 'disk']] as const) {
+      const v = more[key];
+      if (v === undefined) continue;
+      const r = step(this.more[key], v, name);
+      this.more[key] = r.gauge;
+      if (r.label) pin(kind, r.label);
+    }
     if (this.workers !== undefined && workers !== this.workers) pin('workers', `👷 ${this.workers} → ${workers}`);
     this.workers = workers;
     this.marks = this.marks.filter((k) => k.seq > seq - this.opts.window).slice(-MOST);
@@ -79,8 +96,8 @@ export class MachineMarks {
   }
 
   /** A pin for something the doctor did, on reading `seq`, with what was running then. */
-  note(seq: number, label: string) {
-    this.marks = [...this.marks, { n: ++this.n, seq, at: this.now(), kind: 'doctor' as const, label }].slice(-MOST);
+  note(seq: number, label: string, advice?: string) {
+    this.marks = [...this.marks, { n: ++this.n, seq, at: this.now(), kind: 'doctor' as const, label, ...(advice ? { advice } : {}) }].slice(-MOST);
     this.lookUp();
   }
 
@@ -101,6 +118,10 @@ export class MachineMarks {
   }
 
   private fill(procs: MachineProc[]) {
-    for (const k of this.marks) if (!k.procs) k.procs = topProcs(procs, k.kind === 'mem' ? 'mem' : 'cpu');
+    for (const k of this.marks) {
+      if (k.procs) continue;
+      k.procs = topProcs(procs, k.kind === 'mem' ? 'mem' : k.kind === 'gpu' ? 'gpu' : k.kind === 'disk' ? 'io' : 'cpu');
+      this.opts.done?.(k);
+    }
   }
 }

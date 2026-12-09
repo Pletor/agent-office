@@ -92,28 +92,30 @@ export interface Verdict {
 }
 
 /**
- * Tracks every process reading by reading: a runaway keeps at least `core`% of a core busy at every
- * reading for `runawayMs` (stoppable only when it's the office's and not guarded); an orphan is one of
- * the office's still running `orphanMs` after its worker went home.
+ * Tracks every process reading by reading: a runaway keeps at least `floor`% of a core busy at every
+ * reading for `runawayMs`, and `core`% on average (a busy loop on a loaded machine dips now and then),
+ * stoppable only when it's the office's and not guarded; an orphan is one of the office's still
+ * running `orphanMs` after its worker went home.
  */
 export class Watch {
-  private hot = new Map<string, number>();
+  private hot = new Map<string, { since: number; sum: number; n: number }>();
   private orphaned = new Map<string, number>();
 
-  constructor(private opts: { core: number; runawayMs: number; orphanMs: number }) {}
+  constructor(private opts: { core: number; floor?: number; runawayMs: number; orphanMs: number }) {}
 
   step(all: ProcRow[], owned: Map<string, Owned>, live: Set<string>, now: number): Verdict[] {
     const out: Verdict[] = [];
-    const hot = new Map<string, number>();
+    const hot = new Map<string, { since: number; sum: number; n: number }>();
     const orphaned = new Map<string, number>();
     for (const row of all) {
       const k = procKey(row);
       const o = owned.get(k);
       const stoppable = !!o && !o.guarded;
-      if (row.core >= this.opts.core) {
-        const since = this.hot.get(k) ?? now;
-        hot.set(k, since);
-        if (now - since >= this.opts.runawayMs) out.push({ kind: 'runaway', row, since, stoppable });
+      if (row.core >= (this.opts.floor ?? this.opts.core)) {
+        const was = this.hot.get(k);
+        const h = { since: was?.since ?? now, sum: (was?.sum ?? 0) + row.core, n: (was?.n ?? 0) + 1 };
+        hot.set(k, h);
+        if (now - h.since >= this.opts.runawayMs && h.sum / h.n >= this.opts.core) out.push({ kind: 'runaway', row, since: h.since, stoppable });
       }
       if (stoppable && o.worker && !live.has(o.worker)) {
         const since = this.orphaned.get(k) ?? now;

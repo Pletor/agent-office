@@ -30,6 +30,36 @@ export interface MachineDisk {
   writeBps: number;
 }
 
+/**
+ * Where a process comes from and what it's doing, for the monitor's marks and the doctor: never its
+ * command line (it can hold passwords), only what kind of work that is.
+ */
+export interface ProcStory {
+  pid?: number;
+  /** How many processes have this name (chrome, node). */
+  count?: number;
+  /** Its parents' names, nearest first. */
+  chain?: string[];
+  /** Whether it runs under the office, and then which worker, floor and task started it. */
+  office?: { worker?: string; floor?: string; task?: string };
+  /** The kind of work, from its command line: "npm test", "vite build", "git fetch", "dev server on port 5173". */
+  work?: string;
+  /** How long it has been running, ms. */
+  age?: number;
+  /** The most of one core it has kept busy at a reading, percent. */
+  peak?: number;
+  /** Bytes a second it reads and writes (all I/O, disk and network). */
+  io?: number;
+  /** Percent of its busiest GPU engine. */
+  gpu?: number;
+  /** What to change so it doesn't happen again. */
+  advice?: string;
+}
+
+/** The sections of the monitor's history: each keeps up to 1000 marks, kept across restarts (server/machine-history.ts). */
+export const MARK_SECTIONS = ['cpu', 'gpu', 'mem', 'disk', 'office'] as const;
+export type MarkSection = (typeof MARK_SECTIONS)[number];
+
 /** A program using a GPU: by image name only, like MachineProc. */
 export interface MachineGpuProc {
   name: string;
@@ -53,12 +83,21 @@ export interface DoctorFinding {
   evidence: string;
   /** What to do about it. */
   advice: string;
+  /** The programs behind it, with where they come from and what they're doing. */
+  procs?: ProcStoryProc[];
+}
+
+/** A program in a finding: MachineProc's fields (settings.ts), repeated here so this file needs no import from there. */
+export interface ProcStoryProc extends ProcStory {
+  name: string;
+  cpu: number;
+  mem: number;
 }
 
 /** Something the doctor did: stopped one of the office's own processes, or handed a problem to a worker. */
 export interface DoctorAction {
   at: number;
-  kind: 'stopped' | 'escalated' | 'failed';
+  kind: 'stopped' | 'lowered' | 'escalated' | 'failed';
   text: string;
 }
 

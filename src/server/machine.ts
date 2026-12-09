@@ -5,9 +5,11 @@ import path from 'node:path';
 import type { MachineGpu, MachineProc, MachineSpec, MachineState } from '../shared/protocol.js';
 import type { Doctor } from './machine-doctor.js';
 import type { DoctorSample } from './machine-doctor-rules.js';
+import { MarkHistory } from './machine-history.js';
 import { MachineMarks } from './machine-marks.js';
 import { grouped, probeProcs, probeSpec } from './machine-probe.js';
 import { Samplers } from './machine-samplers.js';
+import { tell } from './machine-story.js';
 import { cookLinux, cookProcs, cookWinBase, engineUse, gpuProcs, mergeGpus, type Hardware, type LinuxRead, type ProcRow, type WinFrame } from './machine-telemetry.js';
 
 /** How often the CPU and memory are read. */
@@ -99,7 +101,14 @@ export class Machine implements Capacity {
   private winEng?: WinFrame;
   private winProcs?: WinFrame;
   private linux?: LinuxRead;
-  private procs?: { at: number; rows: ProcRow[] };
+  /** The last process reading, every process with its story (see machine-story.ts). */
+  private procs?: { at: number; rows: ProcRow[]; told: MachineProc[] };
+  /** The busiest processes' command lines by pid: only for the kind of work, never sent on. */
+  private cmds = new Map<number, string>();
+  private gpuByPid = new Map<number, number>();
+  private ioHistory: [number, number, number][] = [];
+  /** Every section's marks, up to 1000 each, kept across restarts. */
+  readonly marksLog: MarkHistory;
   private space?: DoctorSample['space'];
 
   constructor(
@@ -113,7 +122,8 @@ export class Machine implements Capacity {
     probe?: () => Promise<MachineProc[]>,
   ) {
     probe ??= () => Promise.resolve(this.procsNow() ?? probeProcs());
-    this.marks = new MachineMarks({ probe, changed: () => this.emit(), window: HISTORY });
+    this.marksLog = new MarkHistory(dataDir);
+    this.marks = new MachineMarks({ probe, changed: () => this.emit(), window: HISTORY, done: (m) => this.marksLog.add(m) });
     this.path = path.join(dataDir, 'machine.json');
     this.restore();
     this.memUsed = os.totalmem() - os.freemem();
@@ -138,8 +148,8 @@ export class Machine implements Capacity {
   }
 
   /** A pin on the monitor for something the doctor did. */
-  pin(label: string) {
-    this.marks.note(this.seq, label);
+  pin(label: string, advice?: string) {
+    this.marks.note(this.seq, label, advice);
     this.emit();
   }
 
@@ -153,26 +163,29 @@ export class Machine implements Capacity {
     return this.samplers.pids();
   }
 
-  /** Every program by name from the Windows sampler's last look at the processes, while it's recent. */
+  /** Every program by name, with the busiest one's story, from the Windows sampler's last look at the processes while it's recent. */
   private procsNow(): MachineProc[] | undefined {
     if (!this.procs || Date.now() - this.procs.at > 60_000) return undefined;
-    const cores = Math.max(1, os.cpus().length);
-    return grouped(this.procs.rows.filter((r) => r.name !== 'Idle' && r.name !== '_Total').map((r) => ({ name: r.name, cpu: r.core / cores, mem: r.mem })));
+    return grouped(this.procs.told);
   }
 
   private onWin(f: WinFrame) {
     Object.assign(this.hw, cookWinBase(this.win, f));
     this.win = f;
     if (f.eng) this.winEng = f;
+    if (f.eng) this.gpuByPid = engineUse(f.eng).byPid;
     if (f.procs) {
       const rows = cookProcs(this.winProcs, f);
       this.winProcs = f;
-      this.procs = { at: Date.now(), rows };
-      this.doctor?.procs(rows);
+      if (f.cmd) this.cmds = new Map(f.cmd);
+      const cores = Math.max(1, os.cpus().length);
+      const ctx = { cores, threads: cores, workers: this.count(), cmds: this.cmds, gpu: this.gpuByPid };
+      const told = this.doctor ? this.doctor.procs(rows, ctx) : tell(rows, { ...ctx, now: Date.now() });
+      this.procs = { at: Date.now(), rows, told };
     }
     if (f.eng || f.gpm) {
       const names = new Map((this.procs?.rows ?? []).map((r) => [r.pid, r.name]));
-      this.hw.gpuProcs = gpuProcs(engineUse(this.winEng?.eng).byPid, f.gpm ?? this.winEng?.gpm, names);
+      this.hw.gpuProcs = gpuProcs(this.gpuByPid, f.gpm ?? this.winEng?.gpm, names);
     }
   }
 
@@ -233,6 +246,7 @@ export class Machine implements Capacity {
       ...(this.hw.disk ? { disk: this.hw.disk } : {}),
       ...(this.hw.net ? { net: this.hw.net } : {}),
       ...(this.hw.memory ? { memory: this.hw.memory } : {}),
+      ...(this.ioHistory.length ? { ioHistory: this.ioHistory.slice() } : {}),
       ...(this.doctor ? { doctor: this.doctor.state() } : {}),
     };
   }
@@ -279,13 +293,19 @@ export class Machine implements Capacity {
       const mem = memTotal ? Math.round((this.memUsed / memTotal) * 100) : 0;
       this.history.push([this.cpu, mem]);
       if (this.history.length > HISTORY) this.history.shift();
-      this.marks.sample(++this.seq, this.cpu, mem, this.count());
       this.hw.gpus = mergeGpus(this.nvidia, this.win?.vram, engineUse(this.winEng?.eng).byLuid, (this.spec?.gpus ?? []).map((g) => g.name));
       const g = this.hw.gpus[0];
+      const vram = g?.memTotal ? Math.round((g.memUsed / g.memTotal) * 100) : undefined;
       if (g) {
-        this.gpuHistory.push([g.util, g.memTotal ? Math.round((g.memUsed / g.memTotal) * 100) : 0]);
+        this.gpuHistory.push([g.util, vram ?? 0]);
         if (this.gpuHistory.length > HISTORY) this.gpuHistory.shift();
       }
+      const disk = this.hw.disk?.length ? Math.max(...this.hw.disk.map((d) => d.busy)) : undefined;
+      if (disk !== undefined || this.hw.net) {
+        this.ioHistory.push([disk ?? 0, this.hw.net?.rxBps ?? 0, this.hw.net?.txBps ?? 0]);
+        if (this.ioHistory.length > HISTORY) this.ioHistory.shift();
+      }
+      this.marks.sample(++this.seq, this.cpu, mem, this.count(), { gpu: g?.util, vram, disk });
       if (this.seq % 12 === 1) this.readSpace();
       this.doctor?.sample({ at: Date.now(), cpu: this.cpu, mem, commitPct: this.hw.memory?.commitPct, pagesPerSec: this.hw.memory?.pagesPerSec, gpus: this.hw.gpus, disk: this.hw.disk, space: this.space, procs: this.procsNow() }, () => this.state());
     }

@@ -1,18 +1,26 @@
-import { execFile } from 'node:child_process';
-import type { DoctorAction, DoctorFinding, DoctorKind, DoctorState, MachineState } from '../shared/protocol.js';
+import type { DoctorAction, DoctorFinding, DoctorKind, DoctorState, MachineProc, MachineState } from '../shared/protocol.js';
 import { fmtBytes, fmtGb } from '../shared/machine.js';
+import { actVerified, type ActResult } from './machine-doctor-act.js';
+import { ago, doctorPrompt } from './machine-doctor-prompt.js';
 import { DoctorRules, type DoctorSample } from './machine-doctor-rules.js';
 import { officeProcs, procKey, treeOf, Watch, type OfficeProcs, type Owned, type Verdict } from './machine-doctor-procs.js';
+import { storyLine, tell, type StoryCtx } from './machine-story.js';
 import type { ProcRow } from './machine-telemetry.js';
 
 // The machine doctor ("Doktor stroje"): watches the readings the samplers already take, says what's
-// wrong and what to do, stops the office's own runaway and orphaned processes by itself (never
-// anything else), and hands a problem it can't fix to a worker on the queue.
+// wrong, where it comes from and what to change, keeps the CPU free by lowering the office's own busy
+// processes' priority first and stopping its runaway and orphaned ones last (never anything else),
+// and hands a problem it can't fix to a worker on the queue.
 
-/** A runaway keeps this much of one core busy at every process reading … */
-const RUNAWAY_CORE = 90;
+/** A runaway keeps this much of one core busy on average, never under RUNAWAY_FLOOR at a reading, … */
+const RUNAWAY_CORE = 80;
+const RUNAWAY_FLOOR = 50;
 /** … for this long (AGENT_OFFICE_DOCTOR_RUNAWAY_MIN): long enough that a build or a test run isn't one. */
 const RUNAWAY_MS = (Number(process.env.AGENT_OFFICE_DOCTOR_RUNAWAY_MIN) || 10) * 60_000;
+/** One of the office's processes that busy this long goes to Below normal priority: it keeps working, the machine stays responsive. */
+const LOWER_MS = 2 * 60_000;
+/** While the whole CPU is overloaded, the office's processes busier than this (% of a core) go down at once. */
+const LOWER_NOW_CORE = 25;
 /** A worker's process still running this long after the worker went home is an orphan. */
 const ORPHAN_MS = 30_000;
 /** A finding that has lasted this long goes to a worker … */
@@ -32,34 +40,21 @@ export interface DoctorDeps {
   /** The doctor's task while it's on the queue, not done: its status and why it waits, if it does. */
   openTask(): string | undefined;
   toast(text: string, level: 'info' | 'warn' | 'error'): void;
-  /** A pin on the monitor. */
-  pin(label: string): void;
+  /** A pin on the monitor, with what to change. */
+  pin(label: string, advice?: string): void;
   changed(): void;
-  /** Stops processes, each only if its pid still has that name and start. Resolves to what became of each. */
-  stop?(rows: ProcRow[]): Promise<('stopped' | 'gone' | 'mismatch' | 'failed')[]>;
+  /** A worker's name, floor and task, for where a process comes from. */
+  worker?(id: string): { worker?: string; floor?: string; task?: string } | undefined;
+  /** The web servers workers started: port by pid. */
+  ports?(): Map<number, number>;
+  /** Stops processes or lowers their priority, each only if its pid still has that name and start. */
+  act?(rows: ProcRow[], action: 'stop' | 'lower'): Promise<ActResult[]>;
   now?(): number;
   env?: NodeJS.ProcessEnv;
 }
 
-/** Stops each process only if its pid still has the name and start it had (Win32_Process), so a reused pid is never hit. */
-export function stopVerified(rows: ProcRow[]): Promise<('stopped' | 'gone' | 'mismatch' | 'failed')[]> {
-  if (process.platform !== 'win32' || !rows.length) return Promise.resolve(rows.map(() => 'failed' as const));
-  const list = rows.map((r) => `@(${r.pid},${r.created},'${r.name.replace(/[^\w.\- ]/g, '')}')`).join(',');
-  const script = `foreach ($t in @(${list})) {
-  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($t[0])"
-  if (-not $p) { 'gone'; continue }
-  if ([Math]::Abs($p.CreationDate.ToFileTimeUtc() - $t[1]) -gt 10000000 -or -not ([IO.Path]::GetFileNameWithoutExtension($p.Name) -like "$($t[2])*")) { 'mismatch'; continue }
-  try { Stop-Process -Id $t[0] -Force -ErrorAction Stop; 'stopped' } catch { 'failed' }
-}`;
-  return new Promise((resolve) => {
-    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 20_000 }, (_err, out) => {
-      const said = String(out ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      resolve(rows.map((_, i) => (['stopped', 'gone', 'mismatch'].includes(said[i]) ? (said[i] as 'stopped' | 'gone' | 'mismatch') : 'failed')));
-    });
-  });
-}
-
-const ago = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+/** What a process reading needs besides the processes, to tell their stories. */
+export type ReadingCtx = Pick<StoryCtx, 'cores' | 'threads' | 'workers' | 'cmds' | 'gpu'>;
 
 export class Doctor {
   readonly auto: boolean;
@@ -71,8 +66,15 @@ export class Doctor {
   private reportOnly: DoctorFinding[] = [];
   private actions: DoctorAction[] = [];
   private remembered = new Map<string, string>();
-  private watch = new Watch({ core: RUNAWAY_CORE, runawayMs: RUNAWAY_MS, orphanMs: ORPHAN_MS });
-  private owned = new Map<string, Owned>();
+  private watch = new Watch({ core: RUNAWAY_CORE, floor: RUNAWAY_FLOOR, runawayMs: RUNAWAY_MS, orphanMs: ORPHAN_MS });
+  private heavy = new Watch({ core: RUNAWAY_CORE, floor: RUNAWAY_FLOOR, runawayMs: LOWER_MS, orphanMs: Infinity });
+  /** The most of a core each process kept busy at a reading, by procKey. */
+  peaks = new Map<string, number>();
+  /** Each process's story at the last reading, by procKey. */
+  private stories = new Map<string, MachineProc>();
+  /** Processes already turned down, by procKey. */
+  private lowered = new Set<string>();
+  owned = new Map<string, Owned>();
   /** Processes being stopped now, by procKey: not tried twice at once. */
   private stopping = new Set<string>();
   /** Processes it has tried to stop (stopped or failed): never tried again, by procKey. */
@@ -98,7 +100,12 @@ export class Doctor {
   /** A reading of the hardware: what's wrong now, and a worker for what has lasted. */
   sample(s: DoctorSample, machine: () => MachineState) {
     this.last = s;
-    this.findings = this.rules.step(s);
+    this.findings = this.rules.step(s).map((f) => this.withProcs(f, s));
+    // The whole CPU is overloaded: the office's own busy processes make way at once.
+    if (this.auto && this.findings.some((f) => f.kind === 'cpu')) {
+      const busy = [...this.owned.values()].filter((o) => !o.guarded && o.row.core >= LOWER_NOW_CORE).map((o) => o.row);
+      void this.lower(busy, 'the CPU is overloaded');
+    }
     const live = new Set([...this.findings, ...this.procFindings].map((f) => `${f.kind}|${f.key}`));
     for (const id of this.escalated) if (!live.has(id)) this.escalated.delete(id);
     const due = [...this.findings, ...this.reportOnly].find((f) => this.now() - f.since >= ESCALATE_AFTER_MS && !this.escalated.has(`${f.kind}|${f.key}`) && this.now() - (this.lastByKind.get(f.kind) ?? -Infinity) >= ESCALATE_GAP_MS);
@@ -134,25 +141,72 @@ export class Doctor {
     return undefined;
   }
 
-  /** A process reading (Windows): the office's runaways and orphans, stopped when auto-actions are on. */
-  procs(rows: ProcRow[]) {
+  /**
+   * A process reading (Windows): every process's story (returned, for the monitor), the office's busy
+   * ones turned down, its runaways and orphans stopped when auto-actions are on, anyone else's reported.
+   */
+  procs(rows: ProcRow[], ctx: ReadingCtx): MachineProc[] {
     const who = this.deps.who();
     this.owned = officeProcs(rows, who, this.remembered);
-    for (const k of this.tried) if (!this.owned.has(k)) this.tried.delete(k);
-    const verdicts = this.watch.step(rows, this.owned, new Set(who.workers.map((w) => w.id)), this.now());
+    const alive = new Set(rows.map(procKey));
+    for (const set of [this.tried, this.lowered]) for (const k of set) if (!alive.has(k)) set.delete(k);
+    for (const k of this.peaks.keys()) if (!alive.has(k)) this.peaks.delete(k);
+    for (const r of rows) if (r.core > (this.peaks.get(procKey(r)) ?? 0)) this.peaks.set(procKey(r), r.core);
+    const told = tell(rows, { ...ctx, now: this.now(), owned: this.owned, peaks: this.peaks, ports: this.deps.ports?.(), worker: this.deps.worker });
+    this.stories = new Map(told.map((p, i) => [procKey(rows[i]), p]));
+    const live = new Set(who.workers.map((w) => w.id));
+    if (this.auto) {
+      const heavy = this.heavy.step(rows, this.owned, live, this.now()).filter((v) => v.kind === 'runaway' && v.stoppable);
+      void this.lower(heavy.map((v) => v.row), `busy for ${ago(LOWER_MS)}`);
+    }
+    const verdicts = this.watch.step(rows, this.owned, live, this.now());
     const was = JSON.stringify(this.procFindings);
     this.procFindings = verdicts.map((v) => this.finding(v));
     this.reportOnly = this.procFindings.filter((_, i) => !verdicts[i].stoppable || !this.auto);
     if (JSON.stringify(this.procFindings) !== was) this.deps.changed();
     if (this.auto) for (const v of verdicts) if (v.stoppable && !this.tried.has(procKey(v.row))) void this.stop(v);
+    return told;
   }
 
-  /** The office's processes a worker may stop, busiest first (pid, name, core, memory), for its task. */
-  stoppable(): ProcRow[] {
-    return [...this.owned.values()].filter((o) => !o.guarded && (o.row.core >= 10 || o.row.mem >= 500 * 2 ** 20)).map((o) => o.row).sort((a, b) => b.core - a.core || b.mem - a.mem).slice(0, 10);
+  /** The programs behind a hardware finding, busiest first, with their stories; their advice after the rule's. */
+  private withProcs(f: DoctorFinding, s: DoctorSample): DoctorFinding {
+    const by = f.kind === 'memory' || f.kind === 'paging' ? 'mem' : f.kind === 'disk-busy' ? 'io' : f.kind === 'cpu' ? 'cpu' : undefined;
+    if (!by || !s.procs?.length) return f;
+    const procs = [...s.procs].sort((a, b) => (b[by] ?? 0) - (a[by] ?? 0)).slice(0, 3);
+    const more = [...new Set(procs.flatMap((p) => (p.advice ? [p.advice] : [])))];
+    return { ...f, procs, advice: [f.advice, ...more].join(' ') };
+  }
+
+  /** Lowers the office's processes to Below normal priority, once each, and says so. */
+  private async lower(rows: ProcRow[], why: string) {
+    const todo = rows.filter((r) => !this.lowered.has(procKey(r)));
+    if (!todo.length) return;
+    for (const r of todo) this.lowered.add(procKey(r));
+    const said = await (this.deps.act ?? actVerified)(todo, 'lower');
+    const done = todo.filter((_, i) => said[i] === 'done');
+    if (!done.length) return;
+    const first = this.stories.get(procKey(done[0]));
+    const text = `Lowered ${done.map((r) => `${r.name} (pid ${r.pid})`).join(', ')} to Below normal priority: ${why}${first ? ` · ${storyLine(first)}` : ''}`;
+    this.log('lowered', text);
+    this.deps.pin(`🩺 lowered ${done[0].name}${done.length > 1 ? ` +${done.length - 1}` : ''}`, first?.advice);
+  }
+
+  /** The office's processes a worker may stop, busiest first, with their stories, for its task. */
+  stoppable(): MachineProc[] {
+    return [...this.owned.values()]
+      .filter((o) => !o.guarded && (o.row.core >= 10 || o.row.mem >= 500 * 2 ** 20))
+      .sort((a, b) => b.row.core - a.row.core || b.row.mem - a.row.mem)
+      .slice(0, 10)
+      .map((o) => this.stories.get(procKey(o.row)) ?? { name: o.row.name, pid: o.row.pid, cpu: 0, mem: o.row.mem });
   }
 
   private finding(v: Verdict): DoctorFinding {
+    const f = this.bare(v);
+    const story = this.stories.get(procKey(v.row));
+    return story ? { ...f, evidence: `${storyLine(story)} · ${f.evidence}`, advice: story.advice ? `${f.advice} ${story.advice}` : f.advice, procs: [story] } : f;
+  }
+
+  private bare(v: Verdict): DoctorFinding {
     const r = v.row;
     if (v.kind === 'runaway' && !v.stoppable) {
       const office = this.owned.get(procKey(r));
@@ -170,15 +224,16 @@ export class Doctor {
     if (!rows.length) return;
     for (const r of rows) this.stopping.add(procKey(r));
     try {
-      const said = await (this.deps.stop ?? stopVerified)(rows);
+      const said = await (this.deps.act ?? actVerified)(rows, 'stop');
       for (const r of rows) this.tried.add(procKey(r));
-      const stopped = rows.filter((_, i) => said[i] === 'stopped');
+      const stopped = rows.filter((_, i) => said[i] === 'done');
       const why = v.kind === 'runaway' ? `kept ${v.row.core}% of a core busy for ${ago(this.now() - v.since)}` : 'was left running after its worker went home';
       if (stopped.length) {
         const more = stopped.length > 1 ? ` and ${stopped.length - 1} process${stopped.length > 2 ? 'es' : ''} it started` : '';
-        const text = `Stopped ${v.row.name} (pid ${v.row.pid}, ${fmtBytes(v.row.mem)})${more}: it ${why}`;
+        const story = this.stories.get(procKey(v.row));
+        const text = `Stopped ${v.row.name} (pid ${v.row.pid}, ${fmtBytes(v.row.mem)})${more}: it ${why}${story ? ` · ${storyLine(story)}` : ''}`;
         this.log('stopped', text);
-        this.deps.pin(`🩺 stopped ${v.row.name}`);
+        this.deps.pin(`🩺 stopped ${v.row.name}`, story?.advice);
         this.deps.toast(`🩺 ${text}`, 'warn');
       } else if (said.some((s) => s === 'failed')) {
         this.log('failed', `Couldn’t stop ${v.row.name} (pid ${v.row.pid}): it ${why}`);
@@ -194,39 +249,8 @@ export class Doctor {
     this.deps.changed();
   }
 
-  /** The worker's task: the machine in numbers and program names (no command lines or paths), and what it may do. */
+  /** The worker's task (machine-doctor-prompt.ts). */
   private prompt(m: MachineState): string {
-    const s = this.last;
-    const mem = m.memTotal ? Math.round((m.memUsed / m.memTotal) * 100) : 0;
-    const top = (by: 'cpu' | 'mem') =>
-      [...(s?.procs ?? [])].sort((a, b) => b[by] - a[by]).slice(0, 8).map((p) => `${p.name} ${by === 'cpu' ? `${Math.round(p.cpu)}%` : fmtBytes(p.mem)}`).join(', ') || 'unknown';
-    const lines = [
-      'You are the machine doctor of this agent office. The computer the office runs on is slow, stutters or is overloaded. Find out why and say what to do.',
-      '',
-      `## The machine now (${new Date(this.now()).toISOString()})`,
-      `- ${m.spec ? `${m.spec.cpu}, ${m.spec.threads} threads, ${fmtGb(m.spec.mem)} RAM, ${m.spec.os}` : `${m.cores} threads`}`,
-      `- CPU ${m.cpu}% · memory ${mem}% (${fmtGb(m.memUsed)} of ${fmtGb(m.memTotal)})${m.memory ? ` · commit ${m.memory.commitPct}% · ${m.memory.pagesPerSec} hard page faults/s` : ''}`,
-      ...(m.gpus ?? []).map((g) => `- GPU ${g.name}: ${g.util}% busy${g.memTotal ? `, video memory ${fmtGb(g.memUsed)} of ${fmtGb(g.memTotal)}` : ''}${g.temp !== undefined ? `, ${g.temp} °C` : ''}${g.power !== undefined ? `, ${g.power} W` : ''}`),
-      ...(m.disk ?? []).map((d) => `- Disk ${d.name}: ${d.busy}% busy, ${d.queue} waiting, read ${fmtBytes(d.readBps)}/s, write ${fmtBytes(d.writeBps)}/s`),
-      ...(s?.space ?? []).map((d) => `- Drive ${d.id}: ${fmtGb(d.free)} free of ${fmtGb(d.size)}`),
-      ...(m.net ? [`- Network: ${fmtBytes(m.net.rxBps)}/s in, ${fmtBytes(m.net.txBps)}/s out`] : []),
-      `- Workers in the office: ${m.workers}`,
-      `- Busiest programs by CPU (% of the machine): ${top('cpu')}`,
-      `- Biggest programs by memory: ${top('mem')}`,
-      ...(m.gpuProcs?.length ? [`- Programs on the GPU: ${m.gpuProcs.map((p) => `${p.name} ${p.util}% ${fmtBytes(p.mem)}`).join(', ')}`] : []),
-      '',
-      '## What the doctor found',
-      ...([...this.findings, ...this.procFindings].map((f) => `- ${f.kind} (${f.severity}, for ${ago(this.now() - f.since)}): ${f.evidence}`).join('\n') || '- Nothing past its threshold right now: someone asked for a check-up.').split('\n'),
-      '',
-      '## The office’s own processes you may stop',
-      ...(this.stoppable().map((r) => `- pid ${r.pid} · ${r.name} · ${r.core}% of a core · ${fmtBytes(r.mem)}`).join('\n') || '- None right now.').split('\n'),
-      '',
-      '## Rules',
-      '- Diagnose with read-only commands (Task Manager equivalents: Get-Process, Get-CimInstance, nvidia-smi, top, ps). Print no command lines of other programs: they can hold passwords.',
-      '- You may stop ONLY the office’s processes listed above, by pid, after checking that pid still has that name. Never stop, uninstall or change anything else: for every other program, say what the person should do.',
-      '- Change no system settings and open no pull request unless the cause is in this repository.',
-      '- End with a short report: what is wrong, the evidence, what you stopped (if anything), and what the person should do, most important first.',
-    ];
-    return lines.join('\n');
+    return doctorPrompt(m, { now: this.now(), last: this.last, findings: [...this.findings, ...this.procFindings], stoppable: this.stoppable(), actions: this.actions.slice(-8).map((a) => a.text) });
   }
 }

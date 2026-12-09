@@ -15,6 +15,8 @@ export interface ProcRow {
   core: number;
   /** Private working set, bytes. */
   mem: number;
+  /** Bytes a second of I/O (disk, network and devices). */
+  io?: number;
 }
 
 /**
@@ -35,8 +37,10 @@ export interface WinFrame {
   eng?: [number, [string, number][]];
   /** GPU process memory instance, bytes it has in video memory now (LocalUsage: DedicatedUsage can say 25 GB on a 12 GB card). */
   gpm?: [string, number][];
-  /** pid, parent pid, name, processor time (cumulative 100 ns), start (FILETIME), private working set. */
-  procs?: [number, number, string, number, number, number][];
+  /** pid, parent pid, name, processor time (cumulative 100 ns), start (FILETIME), private working set, I/O bytes (cumulative). */
+  procs?: [number, number, string, number, number, number, number?][];
+  /** The busiest processes' command lines, [pid, command line]: for the kind of work, never sent on. */
+  cmd?: [number, string][];
   /** How long the reading took, ms. */
   ms?: number;
 }
@@ -87,11 +91,13 @@ export function engineUse(eng: WinFrame['eng']): { byPid: Map<number, number>; b
 
 /** Processes between two readings: CPU from processor time over the time between them, per core. */
 export function cookProcs(prev: WinFrame | undefined, cur: WinFrame): ProcRow[] {
-  const was = new Map((prev?.procs ?? []).map(([pid, , , cpu, created]) => [`${pid}@${created}`, cpu]));
+  const was = new Map((prev?.procs ?? []).map(([pid, , , cpu, created, , io]) => [`${pid}@${created}`, [cpu, io ?? 0]]));
   const dt = prev ? cur.t - prev.t : 0;
-  return (cur.procs ?? []).map(([pid, ppid, name, cpu, created, mem]) => {
+  return (cur.procs ?? []).map(([pid, ppid, name, cpu, created, mem, io]) => {
     const before = was.get(`${pid}@${created}`);
-    return { pid, ppid, name: name.replace(/#\d+$/, ''), created, mem, core: before === undefined || dt <= 0 ? 0 : clamp(((cpu - before) / dt) * 100) };
+    const row: ProcRow = { pid, ppid, name: name.replace(/#\d+$/, ''), created, mem, core: before === undefined || dt <= 0 ? 0 : clamp(((cpu - before[0]) / dt) * 100) };
+    if (before && io !== undefined && dt > 0) row.io = Math.round(perSec(io, before[1], dt));
+    return row;
   });
 }
 

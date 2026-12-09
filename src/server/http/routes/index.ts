@@ -13,6 +13,7 @@ import { outputsRoutes } from './outputs.js';
 import { fileRoutes } from './files.js';
 import { githubRoutes } from './github.js';
 import { jukeboxRoutes } from './jukebox.js';
+import { machineRoutes } from './machine.js';
 import { pageRoutes } from './pages.js';
 import { oporaLayersRoutes } from './opora-layers.js';
 import { oporaLensRoutes } from './opora-lens.js';
@@ -57,6 +58,7 @@ export const routes: readonly Route[] = [
   harnessProposeRoute,
   searchRoutes.search,
   serviceRoutes.forwards,
+  machineRoutes.marks,
   ...isolatedExecutorRoutes,
   githubRoutes.github,
   jukeboxRoutes.upload,

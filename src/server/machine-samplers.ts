@@ -25,6 +25,7 @@ $s = New-CimSession
 $i = 0
 $eng = @{}
 $engT = 0
+$cpu = @{}
 function q($c, $p) { Get-CimInstance -CimSession $s -ClassName $c -Property ($p -split ',') }
 function n($v) { if ($null -eq $v) { 0 } else { $v } }
 function str($v) { '"' + ("$v" -replace '[\\\\"]', '') + '"' }
@@ -55,11 +56,24 @@ while ($true) {
     $o += '"gpm":[' + ((q Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory 'Name,LocalUsage' | ? { $_.LocalUsage -gt 0 } | % { "[$(str $_.Name),$($_.LocalUsage)]" }) -join ',') + ']'
   }
   if ($i % 3 -eq 0) {
-    $o += '"procs":[' + ((q Win32_PerfRawData_PerfProc_Process 'Name,IDProcess,CreatingProcessID,PercentProcessorTime,ElapsedTime,WorkingSetPrivate' | ? { $_.IDProcess -gt 0 } | % { "[$($_.IDProcess),$(n $_.CreatingProcessID),$(str $_.Name),$(n $_.PercentProcessorTime),$(n $_.ElapsedTime),$(n $_.WorkingSetPrivate)]" }) -join ',') + ']'
+    $ps = @(q Win32_PerfRawData_PerfProc_Process 'Name,IDProcess,CreatingProcessID,PercentProcessorTime,ElapsedTime,WorkingSetPrivate,IODataBytesPersec' | ? { $_.IDProcess -gt 0 })
+    $o += '"procs":[' + (($ps | % { "[$($_.IDProcess),$(n $_.CreatingProcessID),$(str $_.Name),$(n $_.PercentProcessorTime),$(n $_.ElapsedTime),$(n $_.WorkingSetPrivate),$(n $_.IODataBytesPersec)]" }) -join ',') + ']'
+    # The command lines of the busiest few (CPU since the last look, and memory): the office reads the kind of work from them and never sends them on.
+    $busy = @{}
+    foreach ($r in $ps) { $k = "$($r.IDProcess)@$($r.ElapsedTime)"; $was = $cpu[$k]; if ($null -ne $was) { $busy[$r.IDProcess] = $r.PercentProcessorTime - $was } }
+    $cpu = @{}
+    foreach ($r in $ps) { $cpu["$($r.IDProcess)@$($r.ElapsedTime)"] = $r.PercentProcessorTime }
+    $ids = @(($busy.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 10).Name) + @(($ps | Sort-Object WorkingSetPrivate -Descending | Select-Object -First 4).IDProcess) | Select-Object -Unique
+    if ($ids.Count) {
+      $cl = @(Get-CimInstance -CimSession $s Win32_Process -Filter (($ids | % { "ProcessId=$_" }) -join ' OR ') -Property ProcessId,CommandLine | ? { $_.CommandLine } | % { ,@($_.ProcessId, ("$($_.CommandLine)".Substring(0, [Math]::Min(400, "$($_.CommandLine)".Length)))) })
+      $o += '"cmd":' + (ConvertTo-Json -InputObject $cl -Compress)
+    }
   }
   $o += """ms"":$($sw.ElapsedMilliseconds)"
   [Console]::Out.WriteLine('{' + ($o -join ',') + '}')
   [Console]::Out.Flush()
+  # The process list makes a few MB of strings a reading: let them go now, not when .NET gets round to it.
+  [GC]::Collect()
   $i++
   Start-Sleep -Milliseconds ([Math]::Max(1000, 5000 - $sw.ElapsedMilliseconds))
 }`;

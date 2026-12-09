@@ -97,6 +97,15 @@ test('watch: a runaway busy at every reading for the whole time, stoppable only 
   assert.deepEqual(step(95, 45_000), []);
   // One quiet reading starts it over.
   assert.deepEqual(step(10, 50_000), []);
+  // A dip under the line isn't quiet, but the average must stay over it.
+  const dip = new Watch({ core: 80, floor: 50, runawayMs: 60_000, orphanMs: 30_000 });
+  const at = (core: number, now: number) => dip.step([p(2000, 4, 5, core, 'chrome')], new Map(), new Set(), now);
+  at(95, 0);
+  at(60, 30_000);
+  assert.equal(at(95, 60_000).length, 1, '83% on average');
+  const low = new Watch({ core: 80, floor: 50, runawayMs: 60_000, orphanMs: 30_000 });
+  low.step([p(2000, 4, 5, 60, 'chrome')], new Map(), new Set(), 0);
+  assert.equal(low.step([p(2000, 4, 5, 60, 'chrome')], new Map(), new Set(), 60_000).length, 0, '60% on average is no runaway');
   assert.deepEqual(step(95, 60_000), []);
   const v = step(95, 120_000);
   assert.deepEqual(v.map((x) => [x.kind, x.row.pid, x.stoppable, x.since]), [['runaway', 1101, true, 60_000], ['runaway', 2000, false, 60_000]]);
@@ -113,7 +122,7 @@ test('watch: a runaway busy at every reading for the whole time, stoppable only 
 /** A doctor with fakes: what it queued, stopped, toasted and pinned. */
 function harness(over: Partial<DoctorDeps> = {}, env: NodeJS.ProcessEnv = {}) {
   let now = 0;
-  const log = { queued: [] as { prompt: string; owner?: string }[], stopped: [] as number[], toasts: [] as string[], pins: [] as string[], open: undefined as string | undefined };
+  const log = { queued: [] as { prompt: string; owner?: string }[], stopped: [] as number[], lowered: [] as number[], toasts: [] as string[], pins: [] as string[], open: undefined as string | undefined };
   const d = new Doctor({
     who: () => ({ officePid: OFFICE, workers: [{ id: 'sh', pid: 1100, agent: false }] }),
     queue: (prompt, _title, owner) => {
@@ -125,10 +134,11 @@ function harness(over: Partial<DoctorDeps> = {}, env: NodeJS.ProcessEnv = {}) {
     toast: (t) => log.toasts.push(t),
     pin: (l) => log.pins.push(l),
     changed: () => {},
-    stop: async (rows) => {
-      log.stopped.push(...rows.map((r) => r.pid));
-      return rows.map(() => 'stopped' as const);
+    act: async (rows, action) => {
+      (action === 'stop' ? log.stopped : log.lowered).push(...rows.map((r) => r.pid));
+      return rows.map(() => 'done' as const);
     },
+    worker: (id) => (id === 'sh' ? { worker: 'Ann', floor: 'agent-office', task: 'Fix login' } : undefined),
     now: () => now,
     env,
     ...over,
@@ -138,18 +148,22 @@ function harness(over: Partial<DoctorDeps> = {}, env: NodeJS.ProcessEnv = {}) {
 }
 
 const tick = () => new Promise((r) => setImmediate(r));
+const READING = { cores: 16, threads: 16, workers: 1, cmds: new Map([[1101, 'node C:/x/npm/bin/npm-cli.js test']]), gpu: new Map<number, number>() };
 
-test('doctor: stops the office’s runaway and what it started, logs, pins and toasts; never the guarded or anyone else', async () => {
+test('doctor: turns the office’s busy process down after 2 min, stops it with what it started after 10, says where it came from; never the guarded or anyone else', async () => {
   const { d, log, at } = harness();
   const procs = (core: number) => [p(OFFICE, 4, 10, core), p(1100, OFFICE, 20, core, 'cmd'), p(1101, 1100, 21, core), p(1102, 1101, 22, 0), p(2000, 4, 5, core, 'chrome')];
   for (let t = 0; t <= 11 * 60_000; t += 15_000) {
     at(t);
-    d.procs(procs(99));
+    d.procs(procs(99), READING);
     await tick();
   }
+  assert.deepEqual(log.lowered, [1101]);
   assert.deepEqual(log.stopped, [1102, 1101]);
-  assert.match(d.state().actions[0].text, /Stopped node \(pid 1101, .*\) and 1 process it started: it kept 99% of a core busy for 10 min/);
-  assert.deepEqual(log.pins, ['🩺 stopped node']);
+  const [lowered, stopped] = d.state().actions;
+  assert.match(lowered.text, /^Lowered node \(pid 1101\) to Below normal priority: busy for 2 min/);
+  assert.match(stopped.text, /Stopped node \(pid 1101, .*\) and 1 process it started: it kept 99% of a core busy for 10 min · node \(pid 1101\) · npm test · Ann on agent-office, task "Fix login" · under cmd/);
+  assert.deepEqual(log.pins, ['🩺 lowered node', '🩺 stopped node']);
   assert.equal(log.toasts.length, 1);
   // chrome isn't the office's: reported with advice, never stopped.
   const chrome = d.state().findings.find((f) => f.key === '2000');
@@ -164,7 +178,7 @@ test('doctor: with auto-actions off it only says so', async () => {
   const { d, log, at } = harness({}, { AGENT_OFFICE_DOCTOR: 'off' });
   for (let t = 0; t <= 11 * 60_000; t += 15_000) {
     at(t);
-    d.procs([p(OFFICE, 4, 10), p(1100, OFFICE, 20, 0, 'cmd'), p(1101, 1100, 21, 99)]);
+    d.procs([p(OFFICE, 4, 10), p(1100, OFFICE, 20, 0, 'cmd'), p(1101, 1100, 21, 99)], READING);
     await tick();
   }
   assert.deepEqual(log.stopped, []);
@@ -184,7 +198,7 @@ test('doctor: a problem that lasts 5 min goes to a worker once, not again within
   assert.equal(log.queued.length, 1);
   assert.match(log.queued[0].prompt, /CPU 95%/);
   assert.match(log.queued[0].prompt, /chrome 80%/);
-  assert.match(log.queued[0].prompt, /You may stop ONLY the office/);
+  assert.match(log.queued[0].prompt, /ONLY the office’s processes listed above/);
   assert.equal(log.queued[0].owner, undefined);
   assert.equal(d.state().actions[0].kind, 'escalated');
   // The task is done, the problem goes and comes back within 30 min: no new task.
