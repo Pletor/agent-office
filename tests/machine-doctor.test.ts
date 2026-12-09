@@ -152,19 +152,20 @@ const READING = { cores: 16, threads: 16, workers: 1, cmds: new Map([[1101, 'nod
 
 test('doctor: turns the office’s busy process down after 2 min, stops it with what it started after 10, says where it came from; never the guarded or anyone else', async () => {
   const { d, log, at } = harness();
-  const procs = (core: number) => [p(OFFICE, 4, 10, core), p(1100, OFFICE, 20, core, 'cmd'), p(1101, 1100, 21, core), p(1102, 1101, 22, 0), p(2000, 4, 5, core, 'chrome')];
-  for (let t = 0; t <= 11 * 60_000; t += 15_000) {
+  // Once it's turned down on a busy machine it gets only 30-45% of a core: that mustn't reset its clock.
+  const procs = (core: number, mine: number) => [p(OFFICE, 4, 10, core), p(1100, OFFICE, 20, core, 'cmd'), p(1101, 1100, 21, mine), p(1102, 1101, 22, 0), p(2000, 4, 5, core, 'chrome')];
+  for (let t = 0, i = 0; t <= 11 * 60_000; t += 15_000, i++) {
     at(t);
-    d.procs(procs(99), READING);
+    d.procs(procs(99, log.lowered.length ? (i % 2 ? 30 : 45) : 99), READING);
     await tick();
   }
   assert.deepEqual(log.lowered, [1101]);
   assert.deepEqual(log.stopped, [1102, 1101]);
   const [lowered, stopped] = d.state().actions;
   assert.match(lowered.text, /^Lowered node \(pid 1101\) to Below normal priority: busy for 2 min/);
-  assert.match(stopped.text, /Stopped node \(pid 1101, .*\) and 1 process it started: it kept 99% of a core busy for 10 min · node \(pid 1101\) · npm test · Ann on agent-office, task "Fix login" · under cmd/);
+  assert.match(stopped.text, /Stopped node \(pid 1101, .*\) and 1 process it started: it kept \d+% of a core busy for 10 min · node \(pid 1101\) · npm test · Ann on agent-office, task "Fix login" · under cmd/);
   assert.deepEqual(log.pins, ['🩺 lowered node', '🩺 stopped node']);
-  assert.equal(log.toasts.length, 1);
+  assert.equal(log.toasts.length, 2);
   // chrome isn't the office's: reported with advice, never stopped.
   const chrome = d.state().findings.find((f) => f.key === '2000');
   assert.match(chrome!.evidence, /chrome \(pid 2000, not the office’s\) has kept 99% of a core busy/);

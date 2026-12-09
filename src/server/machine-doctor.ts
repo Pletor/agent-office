@@ -66,7 +66,7 @@ export class Doctor {
   private reportOnly: DoctorFinding[] = [];
   private actions: DoctorAction[] = [];
   private remembered = new Map<string, string>();
-  private watch = new Watch({ core: RUNAWAY_CORE, floor: RUNAWAY_FLOOR, runawayMs: RUNAWAY_MS, orphanMs: ORPHAN_MS });
+  private watch = new Watch({ core: RUNAWAY_CORE, floor: RUNAWAY_FLOOR, runawayMs: RUNAWAY_MS, orphanMs: ORPHAN_MS, lowered: LOWER_NOW_CORE });
   private heavy = new Watch({ core: RUNAWAY_CORE, floor: RUNAWAY_FLOOR, runawayMs: LOWER_MS, orphanMs: Infinity });
   /** The most of a core each process kept busy at a reading, by procKey. */
   peaks = new Map<string, number>();
@@ -159,7 +159,7 @@ export class Doctor {
       const heavy = this.heavy.step(rows, this.owned, live, this.now()).filter((v) => v.kind === 'runaway' && v.stoppable);
       void this.lower(heavy.map((v) => v.row), `busy for ${ago(LOWER_MS)}`);
     }
-    const verdicts = this.watch.step(rows, this.owned, live, this.now());
+    const verdicts = this.watch.step(rows, this.owned, live, this.now(), this.lowered);
     const was = JSON.stringify(this.procFindings);
     this.procFindings = verdicts.map((v) => this.finding(v));
     this.reportOnly = this.procFindings.filter((_, i) => !verdicts[i].stoppable || !this.auto);
@@ -191,6 +191,7 @@ export class Doctor {
     const text = `Lowered ${done.map((r) => `${r.name} (pid ${r.pid})`).join(', ')} to Below normal priority: ${why}${first ? ` · ${storyLine(first)}` : ''}`;
     this.log('lowered', text);
     this.deps.pin(`🩺 lowered ${done[0].name}${done.length > 1 ? ` +${done.length - 1}` : ''}`, first?.advice);
+    this.deps.toast(`🩺 ${text}`, 'info');
   }
 
   /** The office's processes a worker may stop, busiest first, with their stories, for its task. */

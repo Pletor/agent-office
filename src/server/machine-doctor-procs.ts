@@ -101,9 +101,9 @@ export class Watch {
   private hot = new Map<string, { since: number; sum: number; n: number }>();
   private orphaned = new Map<string, number>();
 
-  constructor(private opts: { core: number; floor?: number; runawayMs: number; orphanMs: number }) {}
+  constructor(private opts: { core: number; floor?: number; runawayMs: number; orphanMs: number; /** The bar (average and floor, % of a core) for a process the doctor turned down, which then gets less CPU. */ lowered?: number }) {}
 
-  step(all: ProcRow[], owned: Map<string, Owned>, live: Set<string>, now: number): Verdict[] {
+  step(all: ProcRow[], owned: Map<string, Owned>, live: Set<string>, now: number, lowered: Set<string> = new Set()): Verdict[] {
     const out: Verdict[] = [];
     const hot = new Map<string, { since: number; sum: number; n: number }>();
     const orphaned = new Map<string, number>();
@@ -111,11 +111,14 @@ export class Watch {
       const k = procKey(row);
       const o = owned.get(k);
       const stoppable = !!o && !o.guarded;
-      if (row.core >= (this.opts.floor ?? this.opts.core)) {
+      // Turned down, it gets only what's left: its lower share mustn't reset the clock it was judged on.
+      const low = lowered.has(k) && this.opts.lowered !== undefined;
+      const core = low ? this.opts.lowered! : this.opts.core;
+      if (row.core >= (low ? core : (this.opts.floor ?? core))) {
         const was = this.hot.get(k);
         const h = { since: was?.since ?? now, sum: (was?.sum ?? 0) + row.core, n: (was?.n ?? 0) + 1 };
         hot.set(k, h);
-        if (now - h.since >= this.opts.runawayMs && h.sum / h.n >= this.opts.core) out.push({ kind: 'runaway', row, since: h.since, stoppable });
+        if (now - h.since >= this.opts.runawayMs && h.sum / h.n >= core) out.push({ kind: 'runaway', row, since: h.since, stoppable });
       }
       if (stoppable && o.worker && !live.has(o.worker)) {
         const since = this.orphaned.get(k) ?? now;
