@@ -52,7 +52,7 @@ while ($true) {
       $eng = $next
       $engT = $t
     }
-    $o += '"gpm":[' + ((q Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory 'Name,DedicatedUsage' | ? { $_.DedicatedUsage -gt 0 } | % { "[$(str $_.Name),$($_.DedicatedUsage)]" }) -join ',') + ']'
+    $o += '"gpm":[' + ((q Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory 'Name,LocalUsage' | ? { $_.LocalUsage -gt 0 } | % { "[$(str $_.Name),$($_.LocalUsage)]" }) -join ',') + ']'
   }
   if ($i % 3 -eq 0) {
     $o += '"procs":[' + ((q Win32_PerfRawData_PerfProc_Process 'Name,IDProcess,CreatingProcessID,PercentProcessorTime,ElapsedTime,WorkingSetPrivate' | ? { $_.IDProcess -gt 0 } | % { "[$($_.IDProcess),$(n $_.CreatingProcessID),$(str $_.Name),$(n $_.PercentProcessorTime),$(n $_.ElapsedTime),$(n $_.WorkingSetPrivate)]" }) -join ',') + ']'

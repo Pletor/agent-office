@@ -33,7 +33,7 @@ export interface WinFrame {
   vram?: [string, number, number][];
   /** 100 ns since the last engine reading, and each engine instance that was busy since: [name, busy 100 ns]. */
   eng?: [number, [string, number][]];
-  /** GPU process memory instance, dedicated bytes. */
+  /** GPU process memory instance, bytes it has in video memory now (LocalUsage: DedicatedUsage can say 25 GB on a 12 GB card). */
   gpm?: [string, number][];
   /** pid, parent pid, name, processor time (cumulative 100 ns), start (FILETIME), private working set. */
   procs?: [number, number, string, number, number, number][];

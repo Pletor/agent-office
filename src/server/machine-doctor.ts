@@ -67,6 +67,8 @@ export class Doctor {
   private rules = new DoctorRules();
   private findings: DoctorFinding[] = [];
   private procFindings: DoctorFinding[] = [];
+  /** The process findings the doctor doesn't fix itself, which may go to a worker like the hardware ones. */
+  private reportOnly: DoctorFinding[] = [];
   private actions: DoctorAction[] = [];
   private remembered = new Map<string, string>();
   private watch = new Watch({ core: RUNAWAY_CORE, runawayMs: RUNAWAY_MS, orphanMs: ORPHAN_MS });
@@ -99,7 +101,7 @@ export class Doctor {
     this.findings = this.rules.step(s);
     const live = new Set([...this.findings, ...this.procFindings].map((f) => `${f.kind}|${f.key}`));
     for (const id of this.escalated) if (!live.has(id)) this.escalated.delete(id);
-    const due = this.findings.find((f) => this.now() - f.since >= ESCALATE_AFTER_MS && !this.escalated.has(`${f.kind}|${f.key}`) && this.now() - (this.lastByKind.get(f.kind) ?? -Infinity) >= ESCALATE_GAP_MS);
+    const due = [...this.findings, ...this.reportOnly].find((f) => this.now() - f.since >= ESCALATE_AFTER_MS && !this.escalated.has(`${f.kind}|${f.key}`) && this.now() - (this.lastByKind.get(f.kind) ?? -Infinity) >= ESCALATE_GAP_MS);
     if (!due || !this.escalate) return;
     // Tried once per time it happens, whether or not it got on the queue: a refusal isn't retried every 5 s.
     this.escalated.add(`${due.kind}|${due.key}`);
@@ -137,11 +139,12 @@ export class Doctor {
     const who = this.deps.who();
     this.owned = officeProcs(rows, who, this.remembered);
     for (const k of this.tried) if (!this.owned.has(k)) this.tried.delete(k);
-    const verdicts = this.watch.step(this.owned, new Set(who.workers.map((w) => w.id)), this.now());
+    const verdicts = this.watch.step(rows, this.owned, new Set(who.workers.map((w) => w.id)), this.now());
     const was = JSON.stringify(this.procFindings);
     this.procFindings = verdicts.map((v) => this.finding(v));
+    this.reportOnly = this.procFindings.filter((_, i) => !verdicts[i].stoppable || !this.auto);
     if (JSON.stringify(this.procFindings) !== was) this.deps.changed();
-    if (this.auto) for (const v of verdicts) if (!this.tried.has(procKey(v.row))) void this.stop(v);
+    if (this.auto) for (const v of verdicts) if (v.stoppable && !this.tried.has(procKey(v.row))) void this.stop(v);
   }
 
   /** The office's processes a worker may stop, busiest first (pid, name, core, memory), for its task. */
@@ -151,6 +154,10 @@ export class Doctor {
 
   private finding(v: Verdict): DoctorFinding {
     const r = v.row;
+    if (v.kind === 'runaway' && !v.stoppable) {
+      const office = this.owned.get(procKey(r));
+      return { kind: 'runaway', key: String(r.pid), severity: 'warn', since: v.since, evidence: `${r.name} (pid ${r.pid}${office ? `, ${office.guarded}` : ', not the office’s'}) has kept ${r.core}% of a core busy for ${ago(this.now() - v.since)}`, advice: office ? 'The doctor never stops this one: if it stays stuck, restart the worker or the office.' : 'The doctor only stops the office’s own processes: if you don’t need this program, close it (Task Manager → End task).' };
+    }
     return v.kind === 'runaway'
       ? { kind: 'runaway', key: String(r.pid), severity: 'warn', since: v.since, evidence: `${r.name} (pid ${r.pid}, the office’s) has kept ${r.core}% of a core busy for ${ago(this.now() - v.since)}`, advice: this.auto ? 'The doctor stops it and what it started.' : 'Stop it from its worker’s terminal, or turn AGENT_OFFICE_DOCTOR back on.' }
       : { kind: 'orphan', key: String(r.pid), severity: 'warn', since: v.since, evidence: `${r.name} (pid ${r.pid}) is still running after its worker went home`, advice: this.auto ? 'The doctor stops it.' : 'Nothing uses it any more: stop it.' };

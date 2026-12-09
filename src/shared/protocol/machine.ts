@@ -35,7 +35,7 @@ export interface MachineGpuProc {
   name: string;
   /** Percent of its busiest engine, 0-100. */
   util: number;
-  /** Dedicated video memory it holds, bytes. */
+  /** Video memory it has now, bytes. */
   mem: number;
 }
 

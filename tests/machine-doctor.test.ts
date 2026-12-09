@@ -87,24 +87,27 @@ test('a tree to stop: children before parents, guarded ones left out', () => {
   assert.deepEqual(treeOf(root(1100), owned).map((r) => r.pid), [1102, 1103, 1101]);
 });
 
-test('watch: a runaway busy at every reading for the whole time; an orphan once its worker has been gone a while', () => {
+test('watch: a runaway busy at every reading for the whole time, stoppable only when the office’s; an orphan once its worker has been gone a while', () => {
   const w = new Watch({ core: 90, runawayMs: 60_000, orphanMs: 30_000 });
-  const owned = (core: number, worker = 'sh') => officeProcs([p(OFFICE, 4, 10), p(1100, OFFICE, 20, 0, 'cmd'), p(1101, 1100, 21, core)], { officePid: OFFICE, workers: worker ? [{ id: worker, pid: 1100, agent: false }] : [] }, new Map());
-  assert.deepEqual(w.step(owned(95), new Set(['sh']), 0), []);
-  assert.deepEqual(w.step(owned(95), new Set(['sh']), 45_000), []);
+  const step = (core: number, now: number) => {
+    const all = [p(OFFICE, 4, 10), p(1100, OFFICE, 20, 0, 'cmd'), p(1101, 1100, 21, core), p(2000, 4, 5, core, 'chrome')];
+    return w.step(all, officeProcs(all, { officePid: OFFICE, workers: [{ id: 'sh', pid: 1100, agent: false }] }, new Map()), new Set(['sh']), now);
+  };
+  assert.deepEqual(step(95, 0), []);
+  assert.deepEqual(step(95, 45_000), []);
   // One quiet reading starts it over.
-  assert.deepEqual(w.step(owned(10), new Set(['sh']), 50_000), []);
-  assert.deepEqual(w.step(owned(95), new Set(['sh']), 60_000), []);
-  const [v] = w.step(owned(95), new Set(['sh']), 120_000);
-  assert.equal(v.kind, 'runaway');
-  assert.equal(v.since, 60_000);
+  assert.deepEqual(step(10, 50_000), []);
+  assert.deepEqual(step(95, 60_000), []);
+  const v = step(95, 120_000);
+  assert.deepEqual(v.map((x) => [x.kind, x.row.pid, x.stoppable, x.since]), [['runaway', 1101, true, 60_000], ['runaway', 2000, false, 60_000]]);
   // The worker went home; its leftover is still running.
   const remembered = new Map<string, string>();
   officeProcs([p(OFFICE, 4, 10), p(1100, OFFICE, 20, 0, 'cmd'), p(1101, 1100, 21)], { officePid: OFFICE, workers: [{ id: 'sh', pid: 1100, agent: false }] }, remembered);
-  const left = () => officeProcs([p(OFFICE, 4, 10), p(1101, 1100, 21)], { officePid: OFFICE, workers: [] }, remembered);
+  const all = [p(OFFICE, 4, 10), p(1101, 1100, 21)];
+  const left = () => officeProcs(all, { officePid: OFFICE, workers: [] }, remembered);
   const o = new Watch({ core: 90, runawayMs: 60_000, orphanMs: 30_000 });
-  assert.deepEqual(o.step(left(), new Set(), 0), []);
-  assert.equal(o.step(left(), new Set(), 30_000)[0]?.kind, 'orphan');
+  assert.deepEqual(o.step(all, left(), new Set(), 0), []);
+  assert.deepEqual(o.step(all, left(), new Set(), 30_000).map((x) => [x.kind, x.stoppable]), [['orphan', true]]);
 });
 
 /** A doctor with fakes: what it queued, stopped, toasted and pinned. */
@@ -148,6 +151,13 @@ test('doctor: stops the office’s runaway and what it started, logs, pins and t
   assert.match(d.state().actions[0].text, /Stopped node \(pid 1101, .*\) and 1 process it started: it kept 99% of a core busy for 10 min/);
   assert.deepEqual(log.pins, ['🩺 stopped node']);
   assert.equal(log.toasts.length, 1);
+  // chrome isn't the office's: reported with advice, never stopped.
+  const chrome = d.state().findings.find((f) => f.key === '2000');
+  assert.match(chrome!.evidence, /chrome \(pid 2000, not the office’s\) has kept 99% of a core busy/);
+  assert.match(chrome!.advice, /only stops the office’s own/);
+  // Nor is the office itself, or a worker's terminal.
+  assert.match(d.state().findings.find((f) => f.key === String(OFFICE))!.evidence, /the office itself/);
+  assert.match(d.state().findings.find((f) => f.key === '1100')!.evidence, /started by the office/);
 });
 
 test('doctor: with auto-actions off it only says so', async () => {

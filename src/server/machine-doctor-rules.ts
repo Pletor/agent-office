@@ -78,7 +78,7 @@ const RULES: Rule[] = [
     check: (s) =>
       (s.space ?? []).filter((d) => d.size > 0).map((d) => {
         const pct = (d.free / d.size) * 100;
-        return { key: d.id, on: pct < 5 || d.free < 10 * 2 ** 30, hold: pct < 6 || d.free < 12 * 2 ** 30, severity: pct < 2 || d.free < 2 * 2 ** 30 ? ('critical' as const) : ('warn' as const), evidence: `${d.id} has ${fmtGb(d.free)} free of ${fmtGb(d.size)} (${pct.toFixed(1)}%)`, advice: `Free space on ${d.id}: old worktrees, node_modules, caches and temp files; builds and git fail when it runs out.` };
+        return { key: d.id, on: pct < 5 || d.free < 10 * 2 ** 30, hold: pct < 6 || d.free < 12 * 2 ** 30, severity: pct < 2 || d.free < 2 * 2 ** 30 ? ('critical' as const) : ('warn' as const), evidence: `${d.id} has ${fmtGb(d.free)} free of ${fmtGb(d.size)} (${pct.toFixed(1)}%)`, advice: `Free space on ${d.id} (old worktrees, node_modules, caches, temp files): builds and git fail when it runs out.` };
       }),
   },
 ];

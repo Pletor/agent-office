@@ -48,13 +48,13 @@ export function fmtRate(bps: number): string {
   return `${(bps / 1e6).toFixed(bps < 1e7 ? 1 : 0)} MB/s`;
 }
 
-/** The busiest disk, the network and paging on one line for the wall: "💽 1 C: 45% · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12/s". */
+/** The busiest disk, the network and paging on one line for the wall: "💽 C: 45% · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12 faults/s" (and the commit charge once it's high). */
 export function hwLine(s: MachineState): string {
   const parts: string[] = [];
   const disk = [...(s.disk ?? [])].sort((a, b) => b.busy - a.busy)[0];
   if (disk) parts.push(`💽 ${disk.name.replace(/^\d+\s+/, '')} ${disk.busy}%${disk.queue >= 2 ? ` (${disk.queue} waiting)` : ''}`);
   if (s.net) parts.push(`🌐 ↓ ${fmtRate(s.net.rxBps)} ↑ ${fmtRate(s.net.txBps)}`);
-  if (s.memory) parts.push(`📄 ${s.memory.pagesPerSec} faults/s · commit ${s.memory.commitPct}%`);
+  if (s.memory) parts.push(`📄 ${s.memory.pagesPerSec} faults/s${s.memory.commitPct >= 80 ? ` · commit ${s.memory.commitPct}%` : ''}`);
   return parts.join(' · ');
 }
 

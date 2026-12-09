@@ -92,7 +92,7 @@ test('Linux: /proc disks, network, commit and major faults', () => {
 
 test('the wall line: busiest disk, network, paging; the doctor in green, amber or red', () => {
   const s = { cpu: 0, cores: 1, memUsed: 0, memTotal: 1, history: [], workers: 0, disk: [{ name: '0 D:', busy: 2, queue: 0, readBps: 0, writeBps: 0 }, { name: '1 C: P:', busy: 95, queue: 3, readBps: 0, writeBps: 0 }], net: { rxBps: 1_200_000, txBps: 40_000 }, memory: { commitPct: 61, pagesPerSec: 12 } } as MachineState;
-  assert.equal(hwLine(s), '💽 C: P: 95% (3 waiting) · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12 faults/s · commit 61%');
+  assert.equal(hwLine(s), '💽 C: P: 95% (3 waiting) · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12 faults/s');
   assert.equal(fmtRate(512), '512 B/s');
   assert.equal(doctorLine(s), undefined);
   const doc = (severity: 'warn' | 'critical') => ({ ...s, doctor: { auto: true, escalate: true, actions: [], findings: [{ kind: 'cpu' as const, key: 'cpu', severity, since: 0, evidence: '', advice: '' }] } });

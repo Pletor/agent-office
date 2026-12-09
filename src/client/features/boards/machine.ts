@@ -67,7 +67,7 @@ export class MachineTexture {
     this.panel(s.history.map((h) => h[0]), s, 30, w, 'CPU', s.cpu, s.cores ? `${s.cores} thread${s.cores === 1 ? '' : 's'}` : '', cpuMarks);
     this.panel(s.history.map((h) => h[1]), s, 60 + w, w, 'Memory', memPct, s.memTotal ? `${fmtGb(s.memUsed)} of ${fmtGb(s.memTotal)}` : '', marks.filter((m) => m.kind === 'mem'));
     if (gpu) {
-      const vram = gpu.memTotal ? `VRAM ${fmtGb(gpu.memUsed)} of ${fmtGb(gpu.memTotal)}` : `${fmtGb(gpu.memUsed)} in use`;
+      const vram = gpu.memTotal ? `VRAM ${(gpu.memUsed / 2 ** 30).toFixed(1)}/${Math.round(gpu.memTotal / 2 ** 30)} GB` : `${fmtGb(gpu.memUsed)} in use`;
       this.panel((s.gpuHistory ?? []).map((h) => h[0]), s, 90 + 2 * w, w, 'GPU', gpu.util, vram, [], (s.gpuHistory ?? []).map((h) => h[1]));
     }
     // The disk, the network and paging on one line, and what the doctor says at its end.

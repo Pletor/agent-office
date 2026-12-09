@@ -87,12 +87,14 @@ export interface Verdict {
   row: ProcRow;
   /** When it started being one. */
   since: number;
+  /** Whether the doctor may stop it: the office's, and not guarded. Anything else it only reports. */
+  stoppable: boolean;
 }
 
 /**
- * Tracks the office's processes reading by reading: a runaway keeps at least `core`% of a core busy
- * at every reading for `runawayMs`; an orphan is still running `orphanMs` after its worker went home.
- * Guarded processes are never either.
+ * Tracks every process reading by reading: a runaway keeps at least `core`% of a core busy at every
+ * reading for `runawayMs` (stoppable only when it's the office's and not guarded); an orphan is one of
+ * the office's still running `orphanMs` after its worker went home.
  */
 export class Watch {
   private hot = new Map<string, number>();
@@ -100,21 +102,23 @@ export class Watch {
 
   constructor(private opts: { core: number; runawayMs: number; orphanMs: number }) {}
 
-  step(owned: Map<string, Owned>, live: Set<string>, now: number): Verdict[] {
+  step(all: ProcRow[], owned: Map<string, Owned>, live: Set<string>, now: number): Verdict[] {
     const out: Verdict[] = [];
     const hot = new Map<string, number>();
     const orphaned = new Map<string, number>();
-    for (const [k, o] of owned) {
-      if (o.guarded) continue;
-      if (o.row.core >= this.opts.core) {
+    for (const row of all) {
+      const k = procKey(row);
+      const o = owned.get(k);
+      const stoppable = !!o && !o.guarded;
+      if (row.core >= this.opts.core) {
         const since = this.hot.get(k) ?? now;
         hot.set(k, since);
-        if (now - since >= this.opts.runawayMs) out.push({ kind: 'runaway', row: o.row, since });
+        if (now - since >= this.opts.runawayMs) out.push({ kind: 'runaway', row, since, stoppable });
       }
-      if (o.worker && !live.has(o.worker)) {
+      if (stoppable && o.worker && !live.has(o.worker)) {
         const since = this.orphaned.get(k) ?? now;
         orphaned.set(k, since);
-        if (now - since >= this.opts.orphanMs && !out.some((v) => v.row === o.row)) out.push({ kind: 'orphan', row: o.row, since });
+        if (now - since >= this.opts.orphanMs && !out.some((v) => v.row === row)) out.push({ kind: 'orphan', row, since, stoppable });
       }
     }
     this.hot = hot;
