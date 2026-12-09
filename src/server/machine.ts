@@ -2,7 +2,9 @@ import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { MachineState } from '../shared/protocol.js';
+import type { MachineProc, MachineSpec, MachineState } from '../shared/protocol.js';
+import { MachineMarks } from './machine-marks.js';
+import { probeProcs, probeSpec } from './machine-probe.js';
 
 /** How often the CPU and memory are read. */
 const SAMPLE_MS = 5_000;
@@ -78,6 +80,10 @@ export class Machine implements Capacity {
   private history: [number, number][] = [];
   /** The worker count everyone was last told. */
   private told = -1;
+  /** The newest reading's number (MachineState.seq). */
+  private seq = 0;
+  private marks: MachineMarks;
+  private spec?: MachineSpec;
 
   constructor(
     dataDir: string,
@@ -86,7 +92,10 @@ export class Machine implements Capacity {
     /** How many workers the office has now, on every floor. */
     private count: () => number,
     private onState: (state: MachineState) => void,
+    /** What's running on the machine, for the monitor's pins. */
+    probe: () => Promise<MachineProc[]> = probeProcs,
   ) {
+    this.marks = new MachineMarks({ probe, changed: () => this.emit(), window: HISTORY });
     this.path = path.join(dataDir, 'machine.json');
     this.restore();
     this.memUsed = os.totalmem() - os.freemem();
@@ -98,6 +107,10 @@ export class Machine implements Capacity {
     void this.sample(false);
     this.timer = setInterval(() => void this.sample(), SAMPLE_MS);
     this.timer.unref();
+    void probeSpec().then((spec) => {
+      this.spec = spec;
+      this.emit();
+    });
   }
 
   stop() {
@@ -135,6 +148,9 @@ export class Machine implements Capacity {
       limit: this.limit,
       ceiling: this.ceiling,
       set: this.saved && { ...this.saved },
+      seq: this.seq,
+      marks: this.marks.marks.map((m) => ({ ...m })),
+      spec: this.spec,
     };
   }
 
@@ -177,8 +193,10 @@ export class Machine implements Capacity {
     const memTotal = os.totalmem();
     this.memUsed = Math.max(0, memTotal - (await availableMemory()));
     if (cpu) {
-      this.history.push([this.cpu, memTotal ? Math.round((this.memUsed / memTotal) * 100) : 0]);
+      const mem = memTotal ? Math.round((this.memUsed / memTotal) * 100) : 0;
+      this.history.push([this.cpu, mem]);
       if (this.history.length > HISTORY) this.history.shift();
+      this.marks.sample(++this.seq, this.cpu, mem, this.count());
     }
     this.emit();
   }

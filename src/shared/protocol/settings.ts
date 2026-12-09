@@ -53,6 +53,47 @@ export interface MachineState {
   ceiling?: number;
   /** The limit someone set in ⚙️ Settings, when there is one. */
   set?: { limit: number; by: string; at: number };
+  /** The newest reading's number: history's last entry is reading `seq`, the one before it `seq - 1`. */
+  seq?: number;
+  /** What happened lately, pinned to the reading it happened at, oldest first. */
+  marks?: MachineMark[];
+  /** What the machine is, read once when the office starts. */
+  spec?: MachineSpec;
+}
+
+/** A program running on the office's machine, by its image name only (never its command line). */
+export interface MachineProc {
+  name: string;
+  /** Percent of the whole machine's CPU, 0-100. */
+  cpu: number;
+  /** Memory it holds, bytes. */
+  mem: number;
+}
+
+/** Something that happened on the machine: the CPU or memory got busier, or the worker count moved. */
+export interface MachineMark {
+  /** Its pin's number on the monitor, counting up from 1 since the office started. */
+  n: number;
+  /** The reading it happened at (see MachineState.seq). */
+  seq: number;
+  at: number;
+  kind: 'cpu' | 'mem' | 'workers';
+  /** What happened, e.g. "CPU 93%" or "👷 3 → 4". */
+  label: string;
+  /** What was running then, busiest first (by CPU, or by memory for a memory mark); missing until it's been looked up. */
+  procs?: MachineProc[];
+}
+
+/** The office's machine: its processor, memory, system, graphics and disks. */
+export interface MachineSpec {
+  cpu: string;
+  threads: number;
+  /** Bytes. */
+  mem: number;
+  os: string;
+  gpus?: { name: string; mem?: number }[];
+  /** Fixed disks: their drive, size and free space in bytes. */
+  disks?: { id: string; size: number; free: number }[];
 }
 
 /** A web server a worker started (a dev server, a preview), found by the ports it listens on. */

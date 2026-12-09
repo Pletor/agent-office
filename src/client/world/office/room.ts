@@ -115,6 +115,10 @@ export const machineMonitor: Fixture<'machineScreen'> = (site) => {
   monitor.position.set(MACHINE_MONITOR.x + 0.07, MACHINE_MONITOR.y, MACHINE_MONITOR.z);
   monitor.rotation.y = Math.PI / 2;
   site.group.add(monitor);
+  // E opens it (features/machine).
+  const it: Interactable = { kind: 'machine', x: MACHINE_MONITOR.x + 1.6, z: MACHINE_MONITOR.z, radius: 2.4 };
+  site.interactables.push(it);
+  monitor.userData.interact = it;
   site.wall('west', MACHINE_MONITOR.z, MACHINE_MONITOR.y, MACHINE_MONITOR.width + 0.2, MACHINE_MONITOR.height + 0.2);
   return { handle: { machineScreen } };
 };
