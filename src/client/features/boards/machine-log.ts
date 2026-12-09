@@ -9,9 +9,9 @@ export const INK = '#1b1d2e';
 export const MUTED = '#9aa0b8';
 export const PANEL = '#25283d';
 
-/** A pin's color: the CPU's and memory's are white, the workers' violet. */
+/** A pin's color: the CPU's and memory's are white, the workers' violet, the doctor's blue. */
 export function pinColor(m: MachineMark): string {
-  return m.kind === 'workers' ? '#b69cff' : '#ffffff';
+  return m.kind === 'workers' ? '#b69cff' : m.kind === 'doctor' ? '#4cc9f0' : '#ffffff';
 }
 
 /** What the machine is, on one line: "AMD Ryzen 7 7700 · 16 threads · 63 GB RAM · RTX 4070 SUPER". */

@@ -17,6 +17,6 @@ export function installMachine(ctx: Ctx) {
   ctx.interactions.define('machine', {
     reach: 9,
     hint: () => boardHint('🖥️ Machine monitor'),
-    use: onE(() => openMachine()),
+    use: onE(() => openMachine(ctx.net)),
   });
 }

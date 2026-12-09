@@ -24,7 +24,7 @@ export interface Gauge {
 const levelOf = (v: number) => LEVELS.filter((t) => v >= t).length;
 
 /** A new reading on a gauge: where it's at now, and what's worth a pin (rising a level, or a jump), if anything. */
-export function step(prev: Gauge | undefined, v: number, name: string): { gauge: Gauge; label?: string } {
+export function step(prev: Gauge | undefined, v: number, name: string, jumps = true): { gauge: Gauge; label?: string } {
   if (!prev) return { gauge: { level: levelOf(v), last: v } };
   let level = prev.level;
   while (level > 0 && v < LEVELS[level - 1] - SETTLE) level--;
@@ -32,7 +32,7 @@ export function step(prev: Gauge | undefined, v: number, name: string): { gauge:
   if (rose) level = levelOf(v);
   const gauge = { level, last: v };
   if (rose) return { gauge, label: `${name} ${v}%` };
-  if (Math.abs(v - prev.last) >= JUMP) return { gauge, label: `${name} ${prev.last}% → ${v}%` };
+  if (jumps && Math.abs(v - prev.last) >= JUMP) return { gauge, label: `${name} ${prev.last}% → ${v}%` };
   return { gauge };
 }
 
@@ -45,6 +45,15 @@ export interface MarksOpts {
   window: number;
   gap?: number;
   now?: () => number;
+  /** A pin has what was running then: it's ready to keep (MarkHistory). */
+  done?: (mark: MachineMark) => void;
+}
+
+/** What else a reading has: the first GPU's load and video memory, and the busiest disk, percents. */
+export interface MoreGauges {
+  gpu?: number;
+  vram?: number;
+  disk?: number;
 }
 
 export class MachineMarks {
@@ -52,6 +61,7 @@ export class MachineMarks {
   private n = 0;
   private cpu?: Gauge;
   private mem?: Gauge;
+  private more: Record<keyof MoreGauges, Gauge | undefined> = { gpu: undefined, vram: undefined, disk: undefined };
   private workers?: number;
   private probing = false;
   private probed?: { at: number; procs: MachineProc[] };
@@ -64,7 +74,7 @@ export class MachineMarks {
   }
 
   /** Reading `seq`: pins what's happened since the last one, and looks up what's running for any pin without it. Never waits. */
-  sample(seq: number, cpu: number, mem: number, workers: number) {
+  sample(seq: number, cpu: number, mem: number, workers: number, more: MoreGauges = {}) {
     const pin = (kind: MachineMark['kind'], label: string) => this.marks.push({ n: ++this.n, seq, at: this.now(), kind, label });
     const c = step(this.cpu, cpu, 'CPU');
     this.cpu = c.gauge;
@@ -72,10 +82,26 @@ export class MachineMarks {
     const m = step(this.mem, mem, 'Memory');
     this.mem = m.gauge;
     if (m.label) pin('mem', m.label);
+    for (const [key, name, kind] of [['gpu', 'GPU', 'gpu'], ['vram', 'VRAM', 'gpu'], ['disk', 'Disk', 'disk']] as const) {
+      const v = more[key];
+      if (v === undefined) continue;
+      // A GPU and a disk swing by a lot from one reading to the next: only a rise past a level pins them.
+      const r = step(this.more[key], v, name, false);
+      this.more[key] = r.gauge;
+      if (r.label) pin(kind, r.label);
+    }
     if (this.workers !== undefined && workers !== this.workers) pin('workers', `👷 ${this.workers} → ${workers}`);
     this.workers = workers;
     this.marks = this.marks.filter((k) => k.seq > seq - this.opts.window).slice(-MOST);
     if (this.marks.some((k) => !k.procs)) this.lookUp();
+  }
+
+  /** A pin for something the doctor did, on reading `seq`: with the processes it acted on, or else what was running then. */
+  note(seq: number, label: string, advice?: string, procs?: MachineProc[]) {
+    const m: MachineMark = { n: ++this.n, seq, at: this.now(), kind: 'doctor', label, ...(advice ? { advice } : {}), ...(procs?.length ? { procs } : {}) };
+    this.marks = [...this.marks, m].slice(-MOST);
+    if (m.procs) this.opts.done?.(m);
+    else this.lookUp();
   }
 
   private lookUp() {
@@ -95,6 +121,10 @@ export class MachineMarks {
   }
 
   private fill(procs: MachineProc[]) {
-    for (const k of this.marks) if (!k.procs) k.procs = topProcs(procs, k.kind === 'mem' ? 'mem' : 'cpu');
+    for (const k of this.marks) {
+      if (k.procs) continue;
+      k.procs = topProcs(procs, k.kind === 'mem' ? 'mem' : k.kind === 'gpu' ? 'gpu' : k.kind === 'disk' ? 'io' : 'cpu');
+      this.opts.done?.(k);
+    }
   }
 }

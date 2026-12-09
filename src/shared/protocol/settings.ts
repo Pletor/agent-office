@@ -3,6 +3,7 @@
 import type { CustomMap } from '../maps/index.js';
 import type { PromptId } from '../prompts.js';
 import type { AgentChoice } from './agents.js';
+import type { DoctorState, MachineDisk, MachineGpu, MachineGpuProc, ProcStory } from './machine.js';
 
 /**
  * The prompts the office writes for workers by itself (shared/prompts.ts) and the worker everyone
@@ -59,10 +60,28 @@ export interface MachineState {
   marks?: MachineMark[];
   /** What the machine is, read once when the office starts. */
   spec?: MachineSpec;
+  /** The graphics cards now, and the last few minutes of the first one: [util %, video memory %], like history. */
+  gpus?: MachineGpu[];
+  gpuHistory?: [number, number][];
+  /** The busiest programs on the GPUs. */
+  gpuProcs?: MachineGpuProc[];
+  disk?: MachineDisk[];
+  /** Every network adapter together, bytes a second. */
+  net?: { rxBps: number; txBps: number };
+  /** Commit charge (what's promised to programs, RAM and page file together) and hard page faults a second. */
+  memory?: { commitPct: number; pagesPerSec: number };
+  /** The last few minutes of the disks and network: [busiest disk %, bytes received a second, bytes sent a second]. */
+  ioHistory?: [number, number, number][];
+  /** The machine doctor: what's wrong and what it did about it. */
+  doctor?: DoctorState;
 }
 
-/** A program running on the office's machine, by its image name only (never its command line). */
-export interface MachineProc {
+/**
+ * A program running on the office's machine, by its image name (never its command line). On Windows,
+ * where the sampler sees each process, the busiest one of that name also says where it came from,
+ * what it's doing and what to do about it (see ProcStory).
+ */
+export interface MachineProc extends ProcStory {
   name: string;
   /** Percent of the whole machine's CPU, 0-100. */
   cpu: number;
@@ -77,11 +96,13 @@ export interface MachineMark {
   /** The reading it happened at (see MachineState.seq). */
   seq: number;
   at: number;
-  kind: 'cpu' | 'mem' | 'workers';
+  kind: 'cpu' | 'mem' | 'workers' | 'doctor' | 'gpu' | 'disk';
   /** What happened, e.g. "CPU 93%" or "👷 3 → 4". */
   label: string;
-  /** What was running then, busiest first (by CPU, or by memory for a memory mark); missing until it's been looked up. */
+  /** What was running then, busiest first (by CPU, by memory for a memory mark, GPU or disk for theirs); missing until it's been looked up. */
   procs?: MachineProc[];
+  /** What to do about it, for the doctor's marks. */
+  advice?: string;
 }
 
 /** The office's machine: its processor, memory, system, graphics and disks. */
@@ -218,6 +239,8 @@ export type SettingsClientMsg =
   | { t: 'notify.test' }
   /** Admins: the most workers the office runs at once, across every floor; null takes the limit off. */
   | { t: 'machine.limit'; limit: number | null }
+  /** Queue the machine doctor's task now, with what the machine looks like (see server/machine-doctor.ts). */
+  | { t: 'machine.doctor' }
   | { t: 'upgrade.check' }
   | { t: 'upgrade.start' }
   /** Dress the building up for a holiday, take the decorations down ('off'), or follow the calendar ('auto'). */

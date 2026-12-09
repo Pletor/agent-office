@@ -23,15 +23,30 @@ function rows(v: unknown): Record<string, unknown>[] {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
 
-/** Adds up the programs that run as several processes (chrome, Code, node) under one name. */
-function grouped(procs: MachineProc[]): MachineProc[] {
+/**
+ * Adds up the programs that run as several processes (chrome, Code, node) under one name. A process
+ * with a story (a pid, from the Windows sampler) keeps the busiest one's, and how many there are.
+ */
+export function grouped(procs: MachineProc[]): MachineProc[] {
   const by = new Map<string, MachineProc>();
+  const lead = new Map<string, number>();
   for (const p of procs) {
     const had = by.get(p.name);
-    if (had) {
-      had.cpu += p.cpu;
-      had.mem += p.mem;
-    } else by.set(p.name, { ...p });
+    if (!had) {
+      by.set(p.name, { ...p });
+      lead.set(p.name, p.cpu);
+      continue;
+    }
+    const { cpu, mem, io, gpu } = had;
+    if (p.pid !== undefined && p.cpu > lead.get(p.name)!) {
+      Object.assign(had, p);
+      lead.set(p.name, p.cpu);
+    }
+    had.cpu = cpu + p.cpu;
+    had.mem = mem + p.mem;
+    if (p.io || io) had.io = (io ?? 0) + (p.io ?? 0);
+    if (p.gpu || gpu) had.gpu = Math.min(100, (gpu ?? 0) + (p.gpu ?? 0));
+    if (had.pid !== undefined) had.count = (had.count ?? 1) + 1;
   }
   return [...by.values()].map((p) => ({ ...p, cpu: Math.round(p.cpu * 10) / 10 }));
 }
@@ -61,9 +76,9 @@ export function parsePs(text: string, cores: number): MachineProc[] {
   return grouped(out);
 }
 
-/** The busiest `n`, by CPU or by memory. */
-export function topProcs(procs: MachineProc[], by: 'cpu' | 'mem', n = 5): MachineProc[] {
-  return [...procs].sort((a, b) => b[by] - a[by]).slice(0, n);
+/** The busiest `n`, by CPU, memory, GPU or I/O (a program without GPU or I/O readings counts as 0 there). */
+export function topProcs(procs: MachineProc[], by: 'cpu' | 'mem' | 'gpu' | 'io', n = 5): MachineProc[] {
+  return [...procs].sort((a, b) => (b[by] ?? 0) - (a[by] ?? 0)).slice(0, n);
 }
 
 /** Every program running now, by name. Costs a second or two of CPU on Windows, so it's asked for sparingly (see MachineMarks). */

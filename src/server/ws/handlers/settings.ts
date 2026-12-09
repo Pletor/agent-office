@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { OPEN_CODE_MODEL_MAX } from '../../../shared/providers.js';
 import { MAX_WORKER_LIMIT, parseWorkerLimit } from '../../machine.js';
+import { doctorFloor } from '../../office/doctor.js';
 import { OFFICE_MAP } from '../../../shared/maps/index.js';
 import { isThemePick } from '../../../shared/theme.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../../shared/prompts.js';
@@ -53,6 +54,16 @@ export const settingsHandlers = {
     const now = ctx.machine.limit;
     ctx.toastAll(limit !== undefined ? `⚙️ ${who} set the worker limit to ${now}` : now === undefined ? `⚙️ ${who} took the worker limit off` : `⚙️ ${who} put the worker limit back to ${now} (--max-workers)`);
     ctx.pumpQueues();
+  },
+  'machine.doctor'(ctx, c) {
+    const who = c.peer.name;
+    const doctor = ctx.machine.doctor;
+    const floor = doctorFloor(ctx);
+    if (!doctor || !floor) return ctx.warn(c, 'The machine doctor has no floor to queue a worker on');
+    // Its worker runs on the sign-ins of whoever asked, like a task they queue themselves.
+    ctx.withSignIn(c, ctx.claudeFor(floor.workers.officeDefault.provider), () => {
+      ctx.warn(c, doctor.ask(who, c.accountId, ctx.machine.state()));
+    });
   },
   'upgrade.check'(ctx) {
     void ctx.upgrader.check();

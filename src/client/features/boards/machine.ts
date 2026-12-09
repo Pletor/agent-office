@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { MachineMark, MachineState } from '../../../shared/protocol';
-import { fmtGb, loadColor, markIndex, officeFull } from '../../../shared/machine';
+import { doctorLine, fmtGb, hwLine, loadColor, markIndex, officeFull } from '../../../shared/machine';
 import { drawGraphPins, drawLog, fit, FONT, INK, MUTED, PANEL, specLine } from './machine-log';
 
 /**
  * The machine monitor on the west wall: what the machine is, how busy the CPU and memory are with
- * the last few minutes of each, a numbered pin where something happened and under the graphs what
+ * the last few minutes of each (and the GPU's, when it has one), the busiest disk, the network and
+ * paging, what the doctor says, a numbered pin where something happened and under the graphs what
  * was running then, and how many workers the office runs of the most it takes.
  */
 export class MachineTexture {
@@ -59,9 +60,30 @@ export class MachineTexture {
 
     const memPct = s.memTotal ? Math.round((s.memUsed / s.memTotal) * 100) : 0;
     const marks = s.marks ?? [];
-    this.panel(s, 30, 'CPU', s.cpu, s.cores ? `${s.cores} thread${s.cores === 1 ? '' : 's'}` : '', 0, marks.filter((m) => m.kind !== 'mem'));
-    this.panel(s, 475, 'Memory', memPct, s.memTotal ? `${fmtGb(s.memUsed)} of ${fmtGb(s.memTotal)}` : '', 1, marks.filter((m) => m.kind === 'mem'));
-    drawLog(g, marks, 30, 318, W - 60, 122);
+    const gpu = s.gpus?.[0];
+    // Two panels, or three with a GPU: the same 30 px gaps either way.
+    const w = gpu ? 270 : 415;
+    const cpuMarks = marks.filter((m) => m.kind === 'cpu' || m.kind === 'workers' || m.kind === 'doctor');
+    this.panel(s.history.map((h) => h[0]), s, 30, w, 'CPU', s.cpu, s.cores ? `${s.cores} thread${s.cores === 1 ? '' : 's'}` : '', cpuMarks);
+    this.panel(s.history.map((h) => h[1]), s, 60 + w, w, 'Memory', memPct, s.memTotal ? `${fmtGb(s.memUsed)} of ${fmtGb(s.memTotal)}` : '', marks.filter((m) => m.kind === 'mem'));
+    if (gpu) {
+      const vram = gpu.memTotal ? `VRAM ${(gpu.memUsed / 2 ** 30).toFixed(1)}/${Math.round(gpu.memTotal / 2 ** 30)} GB` : `${fmtGb(gpu.memUsed)} in use`;
+      this.panel((s.gpuHistory ?? []).map((h) => h[0]), s, 90 + 2 * w, w, 'GPU', gpu.util, vram, marks.filter((m) => m.kind === 'gpu'), (s.gpuHistory ?? []).map((h) => h[1]));
+    }
+    // The disk, the network and paging on one line, and what the doctor says at its end.
+    g.textAlign = 'left';
+    g.font = `700 22px ${FONT}`;
+    const doc = doctorLine(s);
+    const docW = doc ? g.measureText(doc.text).width + 20 : 0;
+    g.fillStyle = MUTED;
+    g.fillText(fit(g, hwLine(s), W - 60 - docW), 30, 338);
+    if (doc) {
+      g.textAlign = 'right';
+      g.fillStyle = doc.color;
+      g.font = `800 22px ${FONT}`;
+      g.fillText(doc.text, W - 30, 338);
+    }
+    drawLog(g, marks, 30, 350, W - 60, 96, 2);
 
     // Footer: the workers, one pip each, against the limit.
     const y = 476;
@@ -83,13 +105,14 @@ export class MachineTexture {
     this.texture.needsUpdate = true;
   }
 
-  /** One gauge: its name and the percent now, a line under it, and the last few minutes as a filled graph with its pins. */
-  private panel(s: MachineState, x: number, name: string, pct: number, sub: string, col: 0 | 1, marks: MachineMark[]) {
+  /**
+   * One gauge: its name and the percent now, a line under it, and the last few minutes as a filled
+   * graph with its pins; `under` is a second, thinner line on the same graph (the GPU's memory).
+   */
+  private panel(history: number[], s: MachineState, x: number, w: number, name: string, pct: number, sub: string, marks: MachineMark[], under?: number[]) {
     const g = this.ctx;
     const y = 104;
-    const w = 415;
     const color = loadColor(pct);
-    const history = s.history.map((h) => h[col]);
     g.fillStyle = PANEL;
     roundRect(g, x, y, w, 204, 18);
     g.fill();
@@ -98,11 +121,11 @@ export class MachineTexture {
     g.font = `800 26px ${FONT}`;
     g.fillText(name, x + 20, y + 34);
     g.font = `700 22px ${FONT}`;
-    g.fillText(sub, x + 20, y + 62);
+    g.fillText(fit(g, sub, w - 40), x + 20, y + 62);
     g.textAlign = 'right';
     g.fillStyle = color;
-    g.font = `900 56px ${FONT}`;
-    g.fillText(`${pct}%`, x + w - 20, y + 60);
+    g.font = `900 ${w < 300 ? 44 : 56}px ${FONT}`;
+    g.fillText(`${pct}%`, x + w - 20, y + (w < 300 ? 40 : 60));
     // The graph: 0-100%, the newest reading on the right.
     const gx = x + 20;
     const gy = y + 76;
@@ -132,6 +155,13 @@ export class MachineTexture {
     g.strokeStyle = color;
     g.lineWidth = 4;
     g.stroke();
+    if (under && under.length > 1) {
+      g.beginPath();
+      under.forEach((v, i) => (i ? g.lineTo : g.moveTo).call(g, gx + (i * gw) / (under.length - 1), gy + gh - (Math.max(0, Math.min(100, v)) / 100) * gh));
+      g.strokeStyle = '#b69cff';
+      g.lineWidth = 2;
+      g.stroke();
+    }
     drawGraphPins(g, marks, (m) => {
       const i = markIndex(s, m.seq);
       return i < 0 ? undefined : gx + i * step;

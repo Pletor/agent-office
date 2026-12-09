@@ -1,6 +1,6 @@
 // What the office's machine says (see MachineState), for the hire dialogs, the queue and the monitor on the wall.
 
-import type { MachineMark, MachineState } from './protocol.js';
+import type { MachineMark, MachineState, ProcStoryProc } from './protocol.js';
 
 /** The office has as many workers as it takes. */
 export function officeFull(s: MachineState): boolean {
@@ -37,6 +37,52 @@ export function markIndex(s: MachineState, seq: number): number {
 export function markLine(m: MachineMark, n = 5): string {
   const d = new Date(m.at);
   const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const procs = m.procs ? m.procs.slice(0, n).map((p) => `${p.name} ${m.kind === 'mem' ? fmtBytes(p.mem) : `${Math.round(p.cpu)}%`}`) : ['…'];
+  const procs = m.procs ? m.procs.slice(0, n).map((p) => `${p.name} ${m.kind === 'mem' ? fmtBytes(p.mem) : m.kind === 'gpu' && p.gpu !== undefined ? `${p.gpu}% GPU` : m.kind === 'disk' && p.io !== undefined ? fmtRate(p.io) : `${Math.round(p.cpu)}%`}`) : ['…'];
   return [`${time} ${m.label}`, ...procs].join(' · ');
+}
+
+/** Bytes a second, short: "820 kB/s", "12 MB/s". */
+export function fmtRate(bps: number): string {
+  if (bps < 1e3) return `${Math.round(bps)} B/s`;
+  if (bps < 1e6) return `${Math.round(bps / 1e3)} kB/s`;
+  return `${(bps / 1e6).toFixed(bps < 1e7 ? 1 : 0)} MB/s`;
+}
+
+/** The busiest disk, the network and paging on one line for the wall: "💽 C: 45% · 🌐 ↓ 1.2 MB/s ↑ 40 kB/s · 📄 12 faults/s" (and the commit charge once it's high). */
+export function hwLine(s: MachineState): string {
+  const parts: string[] = [];
+  const disk = [...(s.disk ?? [])].sort((a, b) => b.busy - a.busy)[0];
+  if (disk) parts.push(`💽 ${disk.name.replace(/^\d+\s+/, '')} ${disk.busy}%${disk.queue >= 2 ? ` (${disk.queue} waiting)` : ''}`);
+  if (s.net) parts.push(`🌐 ↓ ${fmtRate(s.net.rxBps)} ↑ ${fmtRate(s.net.txBps)}`);
+  if (s.memory) parts.push(`📄 ${s.memory.pagesPerSec} faults/s${s.memory.commitPct >= 80 ? ` · commit ${s.memory.commitPct}%` : ''}`);
+  return parts.join(' · ');
+}
+
+/** What the doctor says on the wall: how many problems, or that all's well. */
+export function doctorLine(s: MachineState): { text: string; color: string } | undefined {
+  const d = s.doctor;
+  if (!d) return undefined;
+  const n = d.findings.length;
+  if (!n) return { text: '🩺 All well', color: '#06d6a0' };
+  const critical = d.findings.some((f) => f.severity === 'critical');
+  return { text: `🩺 ${n} problem${n === 1 ? '' : 's'}`, color: critical ? '#ef476f' : '#ffd166' };
+}
+
+/** How long, short: "40 s", "12 min", "3 h". */
+export const agoText = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : ms < 2 * 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 3_600_000)} h`);
+
+/** One process's story in a line: "node (pid 123) · npm test · Ann's worker on agent-office, task "Fix login" · under bash ← node · 12 min · peak 100%". */
+export function storyLine(p: ProcStoryProc): string {
+  // Without a pid (not Windows) nothing is known of where it came from.
+  const where = p.office ? (p.office.worker ? `${p.office.worker}${p.office.floor ? ` on ${p.office.floor}` : ''}${p.office.task ? `, task "${p.office.task}"` : ''}` : 'the office itself') : p.pid !== undefined ? 'not the office’s' : undefined;
+  return [
+    `${p.name}${p.pid !== undefined ? ` (pid ${p.pid}${p.count && p.count > 1 ? `, ${p.count} processes` : ''})` : ''}`,
+    p.work,
+    where,
+    p.chain?.length ? `under ${p.chain.join(' ← ')}` : undefined,
+    p.age !== undefined ? `running ${agoText(p.age)}` : undefined,
+    p.peak !== undefined ? `peak ${p.peak}% of a core` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
