@@ -104,7 +104,7 @@ export interface DoctorAction {
 export interface DoctorState {
   /** Whether it stops the office's own runaway and orphaned processes by itself (AGENT_OFFICE_DOCTOR). */
   auto: boolean;
-  /** Whether it queues a worker for a problem it can't fix (AGENT_OFFICE_DOCTOR_ESCALATE). */
+  /** Whether it queues a worker by itself for a problem it can't fix (AGENT_OFFICE_DOCTOR_ESCALATE=on); "Ask the doctor" always can. */
   escalate: boolean;
   findings: DoctorFinding[];
   /** The latest first-to-last, a few dozen at most. */

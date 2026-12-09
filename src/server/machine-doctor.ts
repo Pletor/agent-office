@@ -88,7 +88,8 @@ export class Doctor {
   constructor(private deps: DoctorDeps) {
     const env = deps.env ?? process.env;
     this.auto = env.AGENT_OFFICE_DOCTOR !== 'off';
-    this.escalate = env.AGENT_OFFICE_DOCTOR_ESCALATE !== 'off';
+    // Only on a click by default: a worker can only advise, and a lasting problem outside the office queued a new one every few minutes.
+    this.escalate = env.AGENT_OFFICE_DOCTOR_ESCALATE === 'on';
     this.now = deps.now ?? Date.now;
   }
 
@@ -119,7 +120,6 @@ export class Doctor {
 
   /** Someone pressed "Ask the doctor": the same task, now. Returns why it can't. */
   ask(by: string, owner: string | undefined, machine: MachineState): string | undefined {
-    if (!this.escalate) return 'The doctor doesn’t hand work to workers here (AGENT_OFFICE_DOCTOR_ESCALATE=off)';
     return this.handOver(machine, by, owner);
   }
 
