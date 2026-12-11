@@ -288,7 +288,7 @@ a session of its own (`POST /api/gate/sessions`, the token in memory only, opene
 On each poll:
 
 1. `ticket.request {}` in the lobby: the oldest issued ticket, or none. No ticket, no work.
-2. Room first: under the floor's tickets at once (`maxRuns`, 1–8, set in the 🛰️ Opora window as **🎫 Tickets at
+2. Room first: under the floor's tickets at once (`maxRuns`, 1–20, set in the 🛰️ Opora window as **🎫 Tickets at
    once** and kept in `.agent-office/opora.json`) and a desk free, or the ticket stays issued for a later poll.
    The desk is the ticket's: `machine.department` names the desks signed so (else the card's sector), and
    `machine.profile` the pipeline (`design` goes to the designers); without them the canvas's card decides.

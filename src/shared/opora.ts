@@ -7,7 +7,7 @@ import type { OporaGroup, OporaState } from './protocol/opora.js';
 /** Where Opora listens when nobody says (`uv run opora`'s default). */
 export const OPORA_DEFAULT_URL = 'http://127.0.0.1:8740';
 /** The most tickets the office works on at once from Opora, and the default. */
-export const OPORA_LIMITS = { maxRuns: 8, defaultRuns: 2 } as const;
+export const OPORA_LIMITS = { maxRuns: 20, defaultRuns: 2 } as const;
 
 export const EMPTY_OPORA: OporaState = {
   url: OPORA_DEFAULT_URL,

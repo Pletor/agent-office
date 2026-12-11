@@ -903,9 +903,9 @@ test('the floor’s tickets at once are set from the window, kept across a resta
   assert.equal(f.state().maxRuns, 2);
   assert.equal(f.bridge.setMaxRuns(5), undefined);
   assert.equal(f.state().maxRuns, 5);
-  assert.match(f.bridge.setMaxRuns(0)!, /Between 1 and 8/);
-  assert.match(f.bridge.setMaxRuns(1.5)!, /Between 1 and 8/);
-  assert.match(f.bridge.setMaxRuns(9)!, /Between 1 and 8/);
+  assert.match(f.bridge.setMaxRuns(0)!, /Between 1 and 20/);
+  assert.match(f.bridge.setMaxRuns(1.5)!, /Between 1 and 20/);
+  assert.match(f.bridge.setMaxRuns(21)!, /Between 1 and 20/);
   assert.equal(JSON.parse(readFileSync(path.join(f.dir, 'opora.json'), 'utf8')).maxRuns, 5);
   const again = restarted(t, f);
   assert.equal(again.bridge.view().maxRuns, 5);
