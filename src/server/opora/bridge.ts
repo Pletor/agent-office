@@ -74,7 +74,8 @@ interface Held extends OporaRun, Omit<ExecutionHeld, 'state'> {
   ticketFeedbackSent?: number;
 }
 
-const POLL_MS = 20_000;
+// Opora's agent-state costs ~25 s of CPU on a large plan: polling every 20 s kept the server busy and the heart's writes failed.
+const POLL_MS = 60_000;
 /** How many finished runs stay in the list. */
 const KEEP_GONE = 12;
 /** Sectors read each poll, at most. */
